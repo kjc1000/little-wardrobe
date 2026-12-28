@@ -1,0 +1,52 @@
+@import "tailwindcss" source(none);
+@source "../src";
+
+@theme {
+  --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: oklch(0.975 0.012 85);
+  --color-ink: oklch(0.26 0.03 160);
+  --color-card: oklch(0.995 0.005 85);
+  --color-primary: oklch(0.42 0.07 170);
+  --color-on-primary: oklch(0.98 0.01 85);
+  --color-soft: oklch(0.93 0.025 85);
+  --color-dim: oklch(0.46 0.03 160);
+  --color-accent: oklch(0.88 0.07 40);
+  --color-on-accent: oklch(0.32 0.06 35);
+  --color-danger: oklch(0.52 0.19 27);
+  --color-warn: oklch(0.9 0.09 75);
+  --color-on-warn: oklch(0.38 0.08 60);
+  --color-line: oklch(0.87 0.02 85);
+  --color-coral: oklch(0.74 0.13 35);
+  --color-sage: oklch(0.72 0.08 150);
+  --color-sky: oklch(0.72 0.09 235);
+  --color-sun: oklch(0.83 0.13 85);
+}
+
+@layer base {
+  * { border-color: var(--color-line); }
+  body { background: var(--color-bg); color: var(--color-ink); font-family: var(--font-sans); }
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.02em; }
+  button, select, summary { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--color-primary); outline-offset: 2px; }
+  dialog::backdrop { background: oklch(0.26 0.03 160 / 0.5); }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 font-semibold transition-colors disabled:opacity-50;
+  }
+  .btn-main { @apply bg-primary text-on-primary; }
+  .btn-soft { @apply bg-soft; }
+  .btn-line { @apply border bg-card; }
+  .btn-danger { @apply bg-danger text-on-primary; }
+  .btn-icon { @apply inline-flex size-11 shrink-0 items-center justify-center rounded-full; }
+  .field { @apply min-h-11 w-full min-w-0 rounded-xl border bg-card px-3 text-base; }
+  .panel { @apply rounded-3xl border bg-card p-4; }
+  .chip { @apply inline-flex min-h-11 items-center gap-1.5 rounded-full border bg-card px-4 text-sm font-semibold; }
+  .chip[aria-pressed="true"] { @apply border-primary bg-primary text-on-primary; }
+  .tag { @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold; }
+  .bar { @apply block h-2 w-full appearance-none overflow-hidden rounded-full bg-soft; }
+  .bar::-webkit-progress-bar { background: var(--color-soft); }
+  .bar::-webkit-progress-value { background: var(--color-primary); }
+}
