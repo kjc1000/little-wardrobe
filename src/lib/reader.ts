@@ -1,7 +1,7 @@
 // Sends photos to Claude in the background and writes the answers onto the waiting items.
-import { AiError, readLabel, readPhoto, type Guess } from "./ai";
+import { AiError, readLabel, readPhoto, type Choices, type Guess } from "./ai";
 import { getPhoto } from "./db";
-import { BUILT_IN, categoriesFor, type Category, type Draft, type Kid, type Prefs } from "./domain";
+import { BUILT_IN, TAGS, categoriesFor, type Category, type Draft, type Item, type Kid, type Prefs } from "./domain";
 import { shrink } from "./images";
 import { data, patchDraft, save } from "./store";
 
@@ -11,15 +11,22 @@ export function choicesFor(kid: Kid, prefs: Prefs): Category[] {
   return cats.some((c) => c.value === "other") ? cats : [...cats, BUILT_IN.find((c) => c.value === "other")!];
 }
 
+export function choicesForAi(kid: Kid, prefs: Prefs, items: Item[]): Choices {
+  const tags = [...new Set([...TAGS, ...items.flatMap((i) => i.tags)])].slice(0, 40);
+  return { cats: choicesFor(kid, prefs), prefs, tags };
+}
+
 /** Fills in the fields the user hasn't edited. */
 export function applyGuess(d: Draft, g: Guess): Draft {
   const keep = (f: string) => d.touched.includes(f);
+  const type = keep("type") ? d.type : g.type;
   return {
     ...d, ai: "done", note: "",
-    type: keep("type") ? d.type : g.type,
+    type,
+    sub: keep("sub") || type !== g.type ? d.sub : g.sub,
+    tags: keep("tags") ? d.tags : [...new Set([...d.tags, ...g.tags])],
     description: keep("description") ? d.description : g.description,
     brand: keep("brand") ? d.brand : d.brand || g.brand,
-    occasion: keep("occasion") ? d.occasion : g.occasion,
     label: d.label ?? g.label, // a separate label photo beats a glimpse in the main photo
   };
 }
@@ -42,14 +49,14 @@ export async function readDrafts(ids: string[]) {
 }
 
 async function readOne(id: string) {
-  const { queue, kids, prefs, apiKey } = data();
+  const { queue, kids, prefs, items, apiKey } = data();
   const draft = queue?.drafts.find((d) => d.id === id);
   const kid = kids.find((k) => k.id === queue?.kidId);
   if (!draft?.photoId || !kid) return; // removed while waiting
   try {
     const blob = await getPhoto(draft.photoId);
     if (!blob) throw new AiError("The photo is missing.");
-    const g = await readPhoto(apiKey, await shrink(blob, 768), choicesFor(kid, prefs), kid.shoeSize);
+    const g = await readPhoto(apiKey, await shrink(blob, 768), choicesForAi(kid, prefs, items), kid.shoeSize);
     await patchDraft(id, (d) => applyGuess(d, g));
   } catch (e) {
     const note = e instanceof AiError ? e.message : "The photo couldn't be read.";
@@ -72,6 +79,6 @@ export async function readDraftLabel(id: string, file: File) {
   if (!r.label.clothing && !r.label.shoe)
     throw new AiError(r.label.text ? `The label says "${r.label.text}", which doesn't match a size here. Choose the size by hand.` : "Couldn't read a size on that label. Try again closer up, or choose the size by hand.");
   await patchDraft(id, (d) => ({
-    ...d, label: r.label, manualSize: null, brand: d.touched.includes("brand") ? d.brand : r.brand || d.brand,
+    ...d, label: r.label, manualSize: null, manualTo: null, brand: d.touched.includes("brand") ? d.brand : r.brand || d.brand,
   }));
 }

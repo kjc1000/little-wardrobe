@@ -4,7 +4,7 @@ import { ItemEdit } from "../components/ItemEdit";
 import { KidForm } from "../components/KidForm";
 import { Avatar, Chip, Confirm, Dialog, plural, toast, usePhoto } from "../components/ui";
 import {
-  BUILT_IN, activeCategories, bandOf, categoryOf, gapsFor, houseName, maybeSmall, moveUp, nextSize, sizeLabel, sizeShort,
+  BUILT_IN, activeCategories, alsoNext, bandOf, categoryOf, gapsFor, houseName, maybeSmall, moveUp, needsSizeCheck, nextSize, sizeLabel, sizeShort, subOf, subsOf,
   type Item, type Kid, type Prefs,
 } from "../lib/domain";
 import { save, useData } from "../lib/store";
@@ -129,29 +129,40 @@ function Groups({ items, prefs, kid, picked, onTap }: { items: Item[]; prefs: Pr
     const v = categoryOf(i.type, prefs).value;
     groups.set(v, [...(groups.get(v) ?? []), i]);
   }
-  return [...groups].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([v, list]) => (
+  return [...groups].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([v, all]) => {
+    // In sub-category order, with a count of each that follows the filters.
+    const subs = subsOf(v, prefs);
+    const at = (i: Item) => { const n = subs.findIndex((s) => s.value === i.sub); return n < 0 ? subs.length : n; };
+    const list = [...all].sort((a, b) => at(a) - at(b));
+    const counts = [...subs.map((s) => s.label), "Not set"].map((label, n) => ({ label, n: list.filter((i) => at(i) === n).length })).filter((c) => c.n);
+    return (
     <section key={v} className="mt-5">
       <h2 className="mb-2 text-lg">{categoryOf(v, prefs).label} <span className="text-sm text-dim">{list.length}</span></h2>
+      {subs.length > 0 && <p className="-mt-1 mb-2 text-sm font-semibold text-dim">{counts.map((c) => `${c.label} ${c.n}`).join(" · ")}</p>}
       <div className="grid grid-cols-2 gap-3">
-        {list.map((i) => <Card key={i.id} item={i} kid={kid} name={i.description || categoryOf(i.type, prefs).singular} picked={picked ? picked.includes(i.id) : null} onTap={() => onTap(i)} />)}
+        {list.map((i) => <Card key={i.id} item={i} kid={kid} name={i.description || (subOf(i, prefs)?.label ?? categoryOf(i.type, prefs).singular)} sub={subOf(i, prefs)?.label} check={needsSizeCheck(i, prefs)} picked={picked ? picked.includes(i.id) : null} onTap={() => onTap(i)} />)}
       </div>
     </section>
-  ));
+    );
+  });
 }
 
-function Card({ item, kid, name, picked, onTap }: { item: Item; kid: Kid; name: string; picked: boolean | null; onTap: () => void }) {
+function Card({ item, kid, name, sub, check, picked, onTap }: { item: Item; kid: Kid; name: string; sub?: string; check: boolean; picked: boolean | null; onTap: () => void }) {
   const url = usePhoto(item.photoId);
   return (
     <button onClick={onTap} aria-pressed={picked ?? undefined}
-      className={`relative overflow-hidden rounded-2xl border bg-card text-left ${picked ? "ring-3 ring-primary" : ""}`}>
+      className={`relative flex flex-col overflow-hidden rounded-2xl border bg-card text-left ${picked ? "ring-3 ring-primary" : ""}`}>
       {url ? <img src={url} alt="" className="aspect-square w-full bg-soft object-cover" />
-        : <span className={`flex items-center justify-center bg-soft text-dim ${item.photoId ? "aspect-square" : "h-20"}`}><Shirt aria-hidden className="size-8 opacity-40" /></span>}
+        : <span className={`flex items-center justify-center bg-soft text-dim ${item.photoId ? "aspect-square w-full" : "h-20 w-full"}`}><Shirt aria-hidden className="size-8 opacity-40" /></span>}
       {picked && <span className="absolute right-2 top-2 rounded-full bg-primary p-1 text-on-primary"><Tick className="size-4" /></span>}
-      <span className="block p-2.5">
+      <span className="block w-full p-2.5">
         <span className="block truncate text-sm font-bold">{name}</span>
         {item.brand && <span className="block truncate text-xs text-dim">{item.brand}</span>}
         <span className="mt-1.5 flex flex-wrap gap-1">
-          <span className="tag bg-soft">{sizeShort(item.size)}{item.fitsLike && ` → fits ${sizeShort(item.fitsLike)}`}</span>
+          <span className="tag bg-soft">{sizeShort(item.size, item.sizeTo)}{item.fitsLike && ` → fits ${sizeShort(item.fitsLike)}`}</span>
+          {sub && sub !== name && <span className="tag bg-soft">{sub}</span>}
+          {check && <span className="tag bg-warn text-on-warn">Check size</span>}
+          {alsoNext(kid, item) && <span className="tag bg-accent text-on-accent">Also fits next size</span>}
           {maybeSmall(kid, item) && <span className="tag bg-danger text-on-primary">Too small?</span>}
           {item.fitsNow && <span className="tag bg-primary text-on-primary">Fits now</span>}
           {item.location === "other" && <span className="tag bg-warn text-on-warn">{houseName(kid)}</span>}
@@ -166,16 +177,16 @@ function Gaps({ kid, gaps, onMove }: { kid: Kid; gaps: ReturnType<typeof gapsFor
   const clothes = nextSize(kid.clothingSize), shoes = nextSize(kid.shoeSize);
   return (
     <div className="mt-4 space-y-3">
-      <p className="text-sm text-dim">What {kid.name} still needs in the next size up{clothes && ` (${sizeLabel(clothes)})`}. Clothes at both houses count.</p>
+      <p className="text-sm text-dim">What {kid.name} still needs in the next size up{clothes && ` (${sizeLabel(clothes)})`}. Clothes at both houses count, and so do things worn now that also fit the next size.</p>
       {gaps.length === 0 && <p className="py-6 text-center font-semibold text-primary">No gaps. The next size is ready.</p>}
       {gaps.map((g) => (
-        <div key={g.cat.value} className="panel flex items-center gap-3 py-3">
+        <div key={g.cat.value + (g.sub?.value ?? "")} className="panel flex items-center gap-3 py-3">
           <div className="min-w-0 flex-1">
-            <div className="flex justify-between gap-2 text-sm font-bold"><span>{g.cat.label}</span><span>{g.have} of {g.target}</span></div>
-            <progress className="bar mt-1" max={g.target} value={g.have} aria-label={`${g.cat.label}: ${g.have} of ${g.target}`} />
+            <div className="flex justify-between gap-2 text-sm font-bold"><span>{g.sub ? `${g.cat.label}: ${g.sub.label}` : g.cat.label}</span><span>{g.have} of {g.target}</span></div>
+            <progress className="bar mt-1" max={g.target} value={g.have} aria-label={`${(g.sub ?? g.cat).label}: ${g.have} of ${g.target}`} />
             <div className="text-xs text-dim">{sizeLabel(g.size!)}</div>
           </div>
-          <a className="btn-icon bg-soft" aria-label={`Add ${g.cat.label}`} href={`#/add?kid=${kid.id}&size=next`}><Plus className="size-5" /></a>
+          <a className="btn-icon bg-soft" aria-label={`Add ${(g.sub ?? g.cat).label}`} href={`#/add?kid=${kid.id}&size=next`}><Plus className="size-5" /></a>
         </div>
       ))}
       <div className="grid gap-2 pt-3">

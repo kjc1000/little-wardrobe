@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { getPhoto } from "../lib/db";
-import { CLOTHING_SIZES, SHOES, TAGS, isKnownSize, isShoeSize, sizeLabel, type Kid } from "../lib/domain";
+import { CLOTHING_SIZES, SHOES, TAGS, isKnownSize, isShoeSize, sizeLabel, upTo, type Kid } from "../lib/domain";
 
 export const newId = () => crypto.randomUUID();
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -120,18 +120,29 @@ export function Check({ label, on, onChange }: { label: string; on: boolean; onC
     </label>
   );
 }
-export function SizeSelect({ value, shoes, empty, onChange }: { value: string | null; shoes: boolean; empty?: string; onChange: (v: string | null) => void }) {
+export function SizeSelect({ value, shoes, empty, above, onChange }: { value: string | null; shoes: boolean; empty?: string; above?: string; onChange: (v: string | null) => void }) {
+  const ok = (v: string) => !above || upTo(above, v) !== null;
   const valid = isKnownSize(value) && isShoeSize(value) === shoes;
   return (
     <select className="field" value={valid ? value! : ""} onChange={(e) => onChange(e.target.value || null)}>
       {(empty || !valid) && <option value="">{empty ?? "Choose a size"}</option>}
       {shoes ? (
         <>
-          <optgroup label="Infant">{SHOES.filter((s) => s.n < 14).map((s) => <option key={s.value} value={s.value}>{sizeLabel(s.value)}</option>)}</optgroup>
-          <optgroup label="Junior and adult">{SHOES.filter((s) => s.n >= 14).map((s) => <option key={s.value} value={s.value}>{sizeLabel(s.value)}</option>)}</optgroup>
+          <optgroup label="Infant">{SHOES.filter((s) => s.n < 14 && ok(s.value)).map((s) => <option key={s.value} value={s.value}>{sizeLabel(s.value)}</option>)}</optgroup>
+          <optgroup label="Junior and adult">{SHOES.filter((s) => s.n >= 14 && ok(s.value)).map((s) => <option key={s.value} value={s.value}>{sizeLabel(s.value)}</option>)}</optgroup>
         </>
-      ) : CLOTHING_SIZES.map((s) => <option key={s} value={s}>{sizeLabel(s)}</option>)}
+      ) : CLOTHING_SIZES.filter(ok).map((s) => <option key={s} value={s}>{sizeLabel(s)}</option>)}
     </select>
+  );
+}
+/** A size, and optionally the largest size it covers. */
+export function SizeRange({ label, shoes, from, to, onChange }: { label: string; shoes: boolean; from: string; to: string | null; onChange: (from: string, to: string | null) => void }) {
+  const usable = isKnownSize(from) && isShoeSize(from) === shoes;
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Field label={label}><SizeSelect shoes={shoes} value={from} onChange={(v) => v && onChange(v, null)} /></Field>
+      <Field label="Up to"><SizeSelect shoes={shoes} above={usable ? from : undefined} value={to} empty="Just that size" onChange={(v) => usable && onChange(from, v)} /></Field>
+    </div>
   );
 }
 export function TagPicker({ tags, onChange }: { tags: string[]; onChange: (t: string[]) => void }) {

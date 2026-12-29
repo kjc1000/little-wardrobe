@@ -4,7 +4,7 @@ import { KidForm } from "../components/KidForm";
 import { Avatar, Check, Chip, Confirm, Dialog, Field, attempt, messageOf, plural, toast } from "../components/ui";
 import { testKey } from "../lib/ai";
 import { makeBackup, readBackup, type Restore } from "../lib/backup";
-import { BUILT_IN, activeCategories, categoriesFor, categoryOf, defaultTarget, sizeLabel, sizeShort, slugify, targetFor, type Category, type Item, type Kid } from "../lib/domain";
+import { BUILT_IN, activeCategories, categoriesFor, categoryOf, defaultTarget, sizeLabel, sizeShort, slugify, subKey, subTargetFor, subsOf, targetFor, type Category, type Item, type Kid } from "../lib/domain";
 import { data, save, useData } from "../lib/store";
 
 const day = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
@@ -142,11 +142,12 @@ function Kids() {
   );
 }
 
-function Target({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
+/** `optional` shows 0 as blank, and clearing the box removes the target. */
+function Target({ label, value, optional, onChange }: { label: string; value: number; optional?: boolean; onChange: (n: number) => void }) {
   const [text, setText] = useState<string | null>(null);
   return (
-    <input className="field w-16! text-center" type="number" inputMode="numeric" min={0} max={99} aria-label={`${label} target`} value={text ?? value}
-      onChange={(e) => { setText(e.target.value); const n = parseInt(e.target.value, 10); if (n >= 0 && n <= 99) onChange(n); }} onBlur={() => setText(null)} />
+    <input className="field w-16! text-center" type="number" inputMode="numeric" min={0} max={99} aria-label={`${label} target`} placeholder={optional ? "–" : undefined} value={text ?? (optional && !value ? "" : value)}
+      onChange={(e) => { setText(e.target.value); const n = parseInt(e.target.value || (optional ? "0" : ""), 10); if (n >= 0 && n <= 99) onChange(n); }} onBlur={() => setText(null)} />
   );
 }
 
@@ -163,9 +164,20 @@ function PerChild() {
         {activeCategories(prefs).map((c) => {
           const on = !kid.offCategories.includes(c.value);
           return (
-            <div key={c.value} className="flex min-h-13 items-center justify-between gap-2 border-t">
+            <div key={c.value} className="border-t">
+            <div className="flex min-h-13 items-center justify-between gap-2">
               <Check label={c.label} on={on} onChange={(v) => update((k) => ({ ...k, offCategories: v ? k.offCategories.filter((x) => x !== c.value) : [...k.offCategories, c.value] }))} />
               {on && c.value !== "other" && <Target label={`${kid.name}: ${c.label}`} value={targetFor(kid, c, prefs)} onChange={(n) => update((k) => ({ ...k, targets: { ...k.targets, [c.value]: n } }))} />}
+            </div>
+            {on && subsOf(c.value, prefs).map((s) => {
+              const key = subKey(c.value, s.value);
+              return (
+                <div key={key} className="flex min-h-12 items-center justify-between gap-2 pl-8 text-sm">
+                  <span className="min-w-0 truncate">{s.label}</span>
+                  <Target optional label={`${kid.name}: ${s.label}`} value={subTargetFor(kid, key, prefs)} onChange={(n) => update((k) => ({ ...k, targets: { ...k.targets, [key]: n } }))} />
+                </div>
+              );
+            })}
             </div>
           );
         })}
@@ -196,14 +208,17 @@ function Categories() {
     }
   }
   return (
-    <Section title="Categories and default targets" intro="How many of each to aim for in the next size up, unless a child has their own number. 0 means it's never a gap.">
+    <Section title="Categories and default targets" intro="How many of each to aim for in the next size up, unless a child has their own number. 0 means it's never a gap. Sub-categories can have their own target, or be left blank.">
       {activeCategories(prefs).map((c) => (
-        <div key={c.value} className="flex items-center gap-2 border-t pt-2">
+        <div key={c.value} className="border-t pt-2">
+        <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 font-semibold">{c.label}{c.footwear && <span className="text-xs text-dim"> · shoe sizes</span>}</span>
           {c.value !== "other" && <>
             <Target label={c.label} value={defaultTarget(c, prefs)} onChange={(n) => void attempt(() => save((d) => ({ prefs: { ...d.prefs, targets: { ...d.prefs.targets, [c.value]: n } } })))} />
             <button className="btn-icon" aria-label={`Remove ${c.label}`} onClick={() => setRemove(c)}><X className="size-5" /></button>
           </>}
+        </div>
+        {c.value !== "other" && <Subs cat={c} />}
         </div>
       ))}
       <form className="space-y-2 border-t pt-3" onSubmit={(e) => { e.preventDefault(); void add(); }}>
@@ -231,6 +246,49 @@ function Categories() {
   );
 }
 
+function Subs({ cat }: { cat: Category }) {
+  const { prefs, items } = useData();
+  const [name, setName] = useState("");
+  const [remove, setRemove] = useState<{ value: string; label: string } | null>(null);
+  const subs = subsOf(cat.value, prefs);
+  const set = (fn: (s: typeof subs) => typeof subs) =>
+    save((d) => ({ prefs: { ...d.prefs, subs: { ...d.prefs.subs, [cat.value]: fn(subsOf(cat.value, d.prefs)) } } }));
+  async function add() {
+    const label = name.trim();
+    const value = slugify(label);
+    if (!value) return toast("Use some letters or numbers in the name.", { bad: true });
+    if (subs.some((s) => s.value === value)) return toast(`You already have "${label}".`, { bad: true });
+    if (await attempt(() => set((s) => [...s, { value, label }]))) setName("");
+  }
+  return (
+    <details>
+      <summary className="min-h-11 content-center text-sm text-dim">Sub-categories{subs.length > 0 && `: ${subs.map((s) => s.label).join(", ")}`}</summary>
+      <div className="space-y-2 pb-3 pl-4">
+        {subs.map((s) => {
+          const key = subKey(cat.value, s.value);
+          return (
+            <div key={key} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold">{s.label}</span>
+              <Target optional label={s.label} value={prefs.targets[key] ?? 0} onChange={(n) => void attempt(() => save((d) => ({ prefs: { ...d.prefs, targets: { ...d.prefs.targets, [key]: n } } })))} />
+              <button className="btn-icon" aria-label={`Remove ${s.label}`} onClick={() => setRemove(s)}><X className="size-5" /></button>
+            </div>
+          );
+        })}
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+          <input className="field" aria-label={`New sub-category for ${cat.label}`} placeholder="New sub-category" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+          <button className="btn btn-soft" disabled={!name.trim()}>Add</button>
+        </form>
+      </div>
+      {remove && (
+        <Confirm title={`Remove ${remove.label}?`} action="Remove" onClose={() => setRemove(null)}
+          onYes={() => set((s) => s.filter((x) => x.value !== remove.value))}>
+          <p>{plural(items.filter((i) => i.type === cat.value && i.sub === remove.value && !i.gone).length, "item")} will stay in {cat.label}, shown as "Not set".</p>
+        </Confirm>
+      )}
+    </details>
+  );
+}
+
 function GivenAway() {
   const { items, kids, prefs } = useData();
   const [remove, setRemove] = useState<Item | null>(null);
@@ -244,7 +302,7 @@ function GivenAway() {
           const name = i.description || categoryOf(i.type, prefs).singular;
           return (
             <div key={i.id} className="flex items-center gap-2 border-t py-1">
-              <span className="min-w-0 flex-1"><b className="block truncate text-sm">{name}</b><span className="text-xs text-dim">{sizeShort(i.size)} · {kids.find((k) => k.id === i.kidId)?.name}</span></span>
+              <span className="min-w-0 flex-1"><b className="block truncate text-sm">{name}</b><span className="text-xs text-dim">{sizeShort(i.size, i.sizeTo)} · {kids.find((k) => k.id === i.kidId)?.name}</span></span>
               <button className="btn btn-soft" aria-label={`Put back ${name}`} onClick={() => attempt(() => save({ items: [{ ...i, gone: false }] }))}>Put back</button>
               <button className="btn-icon text-danger" aria-label={`Delete ${name}`} onClick={() => setRemove(i)}><Trash2 className="size-5" /></button>
             </div>

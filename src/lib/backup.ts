@@ -1,9 +1,9 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { getPhoto, type Change, type Data, type Photo } from "./db";
-import { COLORS, isKnownSize, isShoeSize, type Item, type Kid, type Prefs } from "./domain";
+import { COLORS, DEFAULT_SUBS, currentItem, isKnownSize, isShoeSize, upTo, type Item, type Kid, type Prefs, type Sub } from "./domain";
 
 const APP = "little-wardrobe";
-const VERSION = 1;
+const VERSION = 2; // 2 added sub-categories and size ranges; version 1 files still restore
 
 /** One zip with data.json and the photos. The API key and unsaved items are left out on purpose. */
 export async function makeBackup(d: Pick<Data, "kids" | "items" | "prefs">, now = Date.now()): Promise<Blob> {
@@ -46,14 +46,19 @@ function kid(r: Raw): Kid {
 }
 function item(r: Raw): Item {
   if (!isKnownSize(r.size)) throw bad();
-  return {
-    id: need(r.id), kidId: need(r.kidId), type: need(r.type), description: text(r.description), size: r.size,
+  return currentItem({
+    id: need(r.id), kidId: need(r.kidId), type: need(r.type), sub: text(r.sub) || null, description: text(r.description),
+    size: r.size, sizeTo: upTo(r.size, text(r.sizeTo)), occasion: r.occasion,
     sizeSource: r.sizeSource === "label" || r.sizeSource === "manual" ? r.sizeSource : "batch",
     fitsLike: isKnownSize(r.fitsLike) ? r.fitsLike : null, fitsNow: r.fitsNow === true, brand: text(r.brand),
-    occasion: r.occasion === "school" || r.occasion === "occasion" ? r.occasion : "casual",
     tags: strings(r.tags), location: r.location === "other" ? "other" : "home", gone: r.gone === true,
     photoId: text(r.photoId) || null, createdAt: time(r.createdAt),
-  };
+  });
+}
+function subs(v: unknown): Record<string, Sub[]> {
+  if (v === undefined) return DEFAULT_SUBS; // a version 1 backup
+  if (!v || typeof v !== "object") throw bad();
+  return Object.fromEntries(Object.entries(v).map(([k, l]) => [k, list(l).map((s) => ({ value: need(s.value), label: need(s.label) }))]));
 }
 
 /** Reads and checks the whole file before anything on the phone is touched. */
@@ -90,6 +95,7 @@ export async function readBackup(file: Blob): Promise<Restore> {
     custom: list(p.custom ?? []).map((c) => ({ value: need(c.value), label: need(c.label), footwear: c.footwear === true })),
     hidden: strings(p.hidden),
     targets: targets(p.targets),
+    subs: subs(p.subs),
   };
   const savedAt = time(raw.savedAt);
   return {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  EMPTY_PREFS, SHOES, activeCategories, bandOf, categoriesFor, categoryOf, draftSize, gapsFor, maybeSmall, moveUp,
-  nextSize, shoeFromEu, shoeFromUk, sizeLabel, type Draft,
+  EMPTY_PREFS, SHOES, activeCategories, alsoNext, bandOf, categoriesFor, categoryOf, currentItem, draftSize, gapsFor, maybeSmall, moveUp,
+  needsSizeCheck, nextSize, shoeFromEu, shoeFromUk, sizeLabel, sizeShort, type Draft,
 } from "../src/lib/domain";
 import { item, kid } from "./fixtures";
 import { readGuess, readSizes } from "../src/lib/ai";
@@ -78,7 +78,7 @@ it("moving up clears old fits-now flags for that kind only", () => {
 });
 
 it("merges categories", () => {
-  const p = { hidden: ["shorts"], custom: [{ value: "wellies", label: "Wellies", footwear: true }, { value: "coat", label: "x", footwear: false }], targets: {} };
+  const p = { ...EMPTY_PREFS, hidden: ["shorts"], custom: [{ value: "wellies", label: "Wellies", footwear: true }, { value: "coat", label: "x", footwear: false }], targets: {} };
   const v = activeCategories(p).map((c) => c.value);
   expect(v).not.toContain("shorts");
   expect(v.filter((x) => x === "coat")).toHaveLength(1);
@@ -87,28 +87,92 @@ it("merges categories", () => {
   expect(categoryOf("deleted-thing", p).label).toBe("Other");
 });
 
+describe("items covering several sizes", () => {
+  const top = item({ size: "8-9", sizeTo: "9-10" });
+  it.each([["7-8", "next", false, false], ["8-9", "now", true, false], ["9-10", "now", false, false], ["10-11", "now", false, true], ["6-7", "older", false, false]])(
+    "8-10 top on a child in %s", (clothingSize, band, also, small) => {
+      const k = kid({ clothingSize });
+      expect([bandOf(k, top), alsoNext(k, top), maybeSmall(k, top)]).toEqual([band, also, small]);
+    });
+  it("counts towards the next size while being worn now", () => {
+    const have = (clothingSize: string) => gapsFor(kid({ clothingSize }), [top], EMPTY_PREFS).find((g) => g.cat.value === "tshirt")?.have;
+    expect([have("7-8"), have("8-9"), have("9-10")]).toEqual([1, 1, 0]);
+  });
+  it("fits-like overrides the whole range", () => {
+    const i = { ...top, fitsLike: "8-9" };
+    expect(maybeSmall(kid({ clothingSize: "9-10" }), i)).toBe(true);
+    expect(alsoNext(kid({ clothingSize: "8-9" }), i)).toBe(false);
+  });
+  it("labels", () => {
+    expect(sizeLabel("8-9", "9-10")).toBe("8-10 years");
+    expect(sizeLabel("0-3m", "3-6m")).toBe("0-6 months");
+    expect(sizeLabel("18-24m", "2-3")).toBe("18 months to 3 years");
+    expect(sizeLabel("UK 6 inf", "UK 8.5 inf")).toBe("6-8½ inf (EU 23-26)");
+    expect(sizeLabel("UK 12 inf", "UK 2")).toBe("12 inf to 2 (EU 30-34)");
+    expect(sizeShort("UK 6 inf", "UK 8.5 inf")).toBe("UK 6-8½ inf");
+    expect(sizeShort("8-9", "9-10")).toBe("8-10 yrs");
+    expect(sizeLabel("9-10", "8-9")).toBe("9-10 years");
+  });
+});
+
+it("sub-categories have optional targets of their own", () => {
+  const k = kid({ targets: { "trousers/joggers": 3 } });
+  const items = [item({ type: "trousers", sub: "joggers", size: "4-5" }), item({ type: "trousers", size: "4-5" })];
+  const g = gapsFor(k, items, EMPTY_PREFS).filter((x) => x.cat.value === "trousers").map((x) => [x.sub?.value ?? null, x.have, x.target]);
+  expect(g).toHaveLength(2);
+  expect(g).toContainEqual([null, 2, 5]);
+  expect(g).toContainEqual(["joggers", 1, 3]);
+});
+
+it("brings earlier data up to date", () => {
+  const { sub: _s, sizeTo: _t, ...old } = item({ type: "socks", size: "3-4", tags: ["summer"] });
+  const now = currentItem({ ...old, occasion: "school" });
+  expect(now).toMatchObject({ tags: ["summer", "nursery"], sub: null, sizeTo: null });
+  expect(now).not.toHaveProperty("occasion");
+  expect(currentItem(now)).toEqual(now);
+  expect(currentItem({ ...old, occasion: "occasion" }).tags).toContain("smart");
+  expect(needsSizeCheck(now, EMPTY_PREFS)).toBe(true);
+  expect(needsSizeCheck({ ...now, size: "UK 6 inf" }, EMPTY_PREFS)).toBe(false);
+});
+
 describe("draft sizes", () => {
   const d = { batchClothing: "3-4", batchShoe: "UK 8 inf", label: null, manualSize: null } as unknown as Draft;
-  const label = { text: "", clothing: "4-5", shoe: null };
+  const label = { text: "", clothing: "4-5", clothingTo: "5-6", shoe: null, shoeTo: null };
   it("your choice, then label, then batch", () => {
-    expect(draftSize(d, false)).toEqual({ size: "3-4", source: "batch" });
-    expect(draftSize({ ...d, label }, false)).toEqual({ size: "4-5", source: "label" });
-    expect(draftSize({ ...d, label, manualSize: "5-6" }, false)).toEqual({ size: "5-6", source: "manual" });
+    expect(draftSize(d, false)).toEqual({ size: "3-4", to: null, source: "batch" });
+    expect(draftSize({ ...d, label }, false)).toEqual({ size: "4-5", to: "5-6", source: "label" });
+    expect(draftSize({ ...d, label, manualSize: "5-6" }, false)).toEqual({ size: "5-6", to: null, source: "manual" });
   });
   it("never puts a clothing size on shoes", () => {
-    expect(draftSize({ ...d, label, manualSize: "5-6" }, true)).toEqual({ size: "UK 8 inf", source: "batch" });
+    expect(draftSize({ ...d, label, manualSize: "5-6" }, true)).toEqual({ size: "UK 8 inf", to: null, source: "batch" });
   });
 });
 
 describe("Claude's answers", () => {
+  const choices = { cats: activeCategories(EMPTY_PREFS), prefs: EMPTY_PREFS, tags: ["nursery", "smart"] };
+  it("reads ranges", () => {
+    const sizes = (r: object) => { const { text: _, ...x } = readSizes(r as Record<string, unknown>, "UK 6 inf"); return x; };
+    const none = { clothing: null, clothingTo: null, shoe: null, shoeTo: null };
+    expect(sizes({ clothing_size: "8-9", clothing_size_to: "9-10" })).toEqual({ ...none, clothing: "8-9", clothingTo: "9-10" });
+    expect(sizes({ clothing_size: "8-9", clothing_size_to: "8-9" })).toEqual({ ...none, clothing: "8-9" });
+    expect(sizes({ shoe_number: 6, shoe_number_to: 8.5, shoe_system: "UK" })).toEqual({ ...none, shoe: "UK 6 inf", shoeTo: "UK 8.5 inf" });
+    expect(sizes({ shoe_number: 9, shoe_number_to: 12, shoe_system: "UK" })).toEqual({ ...none, shoe: "UK 9 inf", shoeTo: "UK 12 inf" });
+    expect(sizes({ shoe_number: 12.5, shoe_number_to: 3.5, shoe_system: "UK" })).toEqual({ ...none, shoe: "UK 12.5 inf", shoeTo: "UK 3.5" });
+    expect(sizes({ shoe_number: 12, shoe_number_to: 4, shoe_system: "UK", shoe_range: "infant" })).toEqual({ ...none, shoe: "UK 12 inf", shoeTo: "UK 4" });
+    expect(sizes({ shoe_number: 23, shoe_number_to: 26, shoe_system: "EU" })).toEqual({ ...none, shoe: "UK 6 inf", shoeTo: "UK 9 inf" });
+  });
+  it("only accepts a sub-category of the chosen category, and known tags", () => {
+    expect(readGuess({ category: "trousers", sub_category: "trousers/joggers", tags: ["smart", "made-up"] }, choices, "UK 6 inf")).toMatchObject({ sub: "joggers", tags: ["smart"] });
+    expect(readGuess({ category: "shorts", sub_category: "trousers/joggers" }, choices, "UK 6 inf").sub).toBeNull();
+  });
   it("converts sizes in code", () => {
     const none = { size_text: null, clothing_size: null, shoe_number: null, shoe_system: null, shoe_range: null };
-    expect(readSizes(none, "UK 6 inf")).toEqual({ text: "", clothing: null, shoe: null });
+    expect(readSizes(none, "UK 6 inf")).toEqual({ text: "", clothing: null, clothingTo: null, shoe: null, shoeTo: null });
     expect(readSizes({ ...none, shoe_number: 25, shoe_system: "EU" }, "UK 6 inf").shoe).toBe("UK 8 inf");
     expect(readSizes({ ...none, shoe_number: 8, shoe_system: "UK" }, "UK 6 inf").shoe).toBe("UK 8 inf");
     expect(readSizes({ ...none, clothing_size: "XL" }, "UK 6 inf").clothing).toBeNull();
   });
   it("tidies bad values", () => {
-    expect(readGuess({ category: "hat", quantity: 500 }, activeCategories(EMPTY_PREFS), "UK 6 inf")).toMatchObject({ type: "other", quantity: 20, label: null, occasion: "casual" });
+    expect(readGuess({ category: "hat", quantity: 500 }, choices, "UK 6 inf")).toMatchObject({ type: "other", sub: null, tags: [], quantity: 20, label: null });
   });
 });

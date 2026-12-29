@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Camera, Images, Trash2 } from "lucide-react";
-import { OCCASIONS, activeCategories, categoryOf, houseName, isShoeSize, type Item, type Kid, type Occasion } from "../lib/domain";
+import { activeCategories, categoryOf, houseName, isShoeSize, needsSizeCheck, sizeLabel, subOf, subsOf, type Item, type Kid } from "../lib/domain";
 import { shrink } from "../lib/images";
 import { save, useData } from "../lib/store";
-import { Check, Chip, Confirm, Dialog, Field, PhotoButton, SizeSelect, TagPicker, attempt, newId, toast, usePhoto } from "./ui";
+import { Check, Chip, Confirm, Dialog, Field, PhotoButton, SizeRange, SizeSelect, TagPicker, attempt, newId, toast, usePhoto } from "./ui";
 
 export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose: () => void }) {
   const { prefs } = useData();
@@ -20,7 +20,7 @@ export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose
 
   function setType(type: string) {
     const footwear = categoryOf(type, prefs).footwear;
-    set(footwear === isShoeSize(f.size) ? { type } : { type, size: footwear ? kid.shoeSize : kid.clothingSize, sizeSource: "manual", fitsLike: null });
+    set(footwear === isShoeSize(f.size) ? { type, sub: null } : { type, sub: null, sizeTo: null, size: footwear ? kid.shoeSize : kid.clothingSize, sizeSource: "manual", fitsLike: null });
   }
   async function pick(files: File[]) {
     try {
@@ -32,7 +32,7 @@ export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose
   }
   async function submit() {
     const photoId = photo ? newId() : f.photoId;
-    const next = { ...f, photoId, description: f.description.trim(), brand: f.brand.trim(), fitsLike: f.fitsLike === f.size ? null : f.fitsLike };
+    const next = { ...f, photoId, description: f.description.trim(), brand: f.brand.trim(), fitsLike: f.fitsLike && (f.fitsLike !== f.size || f.sizeTo) && isShoeSize(f.fitsLike) === isShoeSize(f.size) ? f.fitsLike : null };
     if (await attempt(() => save({ items: [next], photos: photo ? [{ id: photoId!, blob: photo.blob }] : [] }))) onClose();
   }
 
@@ -63,17 +63,19 @@ export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose
             {cats.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Size on label"><SizeSelect shoes={shoes} value={f.size} onChange={(v) => v && set({ size: v, sizeSource: "manual" })} /></Field>
-          <Field label="Actually fits like"><SizeSelect shoes={shoes} value={f.fitsLike} empty="Same as label" onChange={(v) => set({ fitsLike: v })} /></Field>
-        </div>
+        {subsOf(f.type, prefs).length > 0 && (
+          <Field label="Sub-category">
+            <select className="field" value={subOf(f, prefs)?.value ?? ""} onChange={(e) => set({ sub: e.target.value || null })}>
+              <option value="">Not set</option>
+              {subsOf(f.type, prefs).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            </select>
+          </Field>
+        )}
+        {needsSizeCheck(f, prefs) && <p className="rounded-xl bg-warn p-3 text-sm font-semibold text-on-warn">{cat.label} now use {cat.footwear ? "shoe" : "clothing"} sizes. This was saved as {sizeLabel(f.size)}.</p>}
+        <SizeRange label="Size on label" shoes={shoes} from={f.size} to={f.sizeTo} onChange={(size, sizeTo) => set({ size, sizeTo, sizeSource: "manual" })} />
+        <Field label="Actually fits like"><SizeSelect shoes={shoes} value={f.fitsLike} empty="Same as label" onChange={(v) => set({ fitsLike: v })} /></Field>
         <Check label="Fits now, whatever the size says" on={f.fitsNow} onChange={(v) => set({ fitsNow: v })} />
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Brand"><input className="field" maxLength={60} value={f.brand} onChange={(e) => set({ brand: e.target.value })} /></Field>
-          <Field label="For"><select className="field" value={f.occasion} onChange={(e) => set({ occasion: e.target.value as Occasion })}>
-            {OCCASIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select></Field>
-        </div>
+        <Field label="Brand"><input className="field" maxLength={60} value={f.brand} onChange={(e) => set({ brand: e.target.value })} /></Field>
         {(kid.hasOtherHouse || f.location === "other") && (
           <fieldset>
             <legend className="mb-1 text-sm font-bold">Which house?</legend>

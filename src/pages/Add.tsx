@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { Camera, Images, List, LoaderCircle, MousePointerClick, ScanText, Trash2 } from "lucide-react";
-import { Avatar, Chip, Confirm, Dialog, Field, PhotoButton, SizeSelect, TagPicker, attempt, messageOf, newId, plural, toast, usePhoto } from "../components/ui";
+import { Avatar, Chip, Confirm, Dialog, Field, PhotoButton, SizeRange, TagPicker, attempt, messageOf, newId, plural, toast, usePhoto } from "../components/ui";
 import { MAX_LIST, readList } from "../lib/ai";
 import {
-  OCCASIONS, categoriesFor, categoryOf, draftSize, houseName, nextSize, sizeLabel,
-  type Draft, type Item, type Kid, type Location, type Occasion,
+  categoriesFor, categoryOf, draftSize, houseName, nextSize, sizeLabel, subOf, subsOf,
+  type Draft, type Item, type Kid, type Location,
 } from "../lib/domain";
 import type { Photo } from "../lib/db";
 import { shrink } from "../lib/images";
-import { choicesFor, readDraftLabel, readDrafts } from "../lib/reader";
+import { choicesFor, choicesForAi, readDraftLabel, readDrafts } from "../lib/reader";
 import { data, patchDraft, save, useData } from "../lib/store";
 
 export function Add({ kidParam, next }: { kidParam: string | null; next: boolean }) {
@@ -41,22 +41,23 @@ export function Add({ kidParam, next }: { kidParam: string | null; next: boolean
 }
 
 function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; drafts: Draft[] }) {
-  const { prefs, apiKey } = useData();
+  const { prefs, items, apiKey } = useData();
   const last = drafts[drafts.length - 1];
-  const up = { clothing: nextSize(kid.clothingSize) ?? kid.clothingSize, shoe: nextSize(kid.shoeSize) ?? kid.shoeSize };
-  const now = { clothing: kid.clothingSize, shoe: kid.shoeSize };
-  const [size, setSize] = useState(() => (last && !startNext ? { clothing: last.batchClothing, shoe: last.batchShoe } : startNext ? up : now));
+  const up = { clothing: nextSize(kid.clothingSize) ?? kid.clothingSize, shoe: nextSize(kid.shoeSize) ?? kid.shoeSize, clothingTo: null, shoeTo: null };
+  const now = { clothing: kid.clothingSize, shoe: kid.shoeSize, clothingTo: null, shoeTo: null };
+  const [size, setSize] = useState<{ clothing: string; clothingTo: string | null; shoe: string; shoeTo: string | null }>(() => (last && !startNext ? { clothing: last.batchClothing, clothingTo: last.batchClothingTo, shoe: last.batchShoe, shoeTo: last.batchShoeTo } : startNext ? up : now));
   const [house, setHouse] = useState<Location>(kid.hasOtherHouse && last ? last.location : "home");
   const [mode, setMode] = useState<"photos" | "tap" | "list">("photos");
   const [list, setList] = useState("");
   const [busy, setBusy] = useState("");
   const [discard, setDiscard] = useState(false);
-  const same = (a: typeof size) => a.clothing === size.clothing && a.shoe === size.shoe;
-  const stale = drafts.filter((d) => d.batchClothing !== size.clothing || d.batchShoe !== size.shoe || d.location !== house);
+  const same = (a: typeof size) => a.clothing === size.clothing && a.clothingTo === size.clothingTo && a.shoe === size.shoe && a.shoeTo === size.shoeTo;
+  const batch = { batchClothing: size.clothing, batchClothingTo: size.clothingTo, batchShoe: size.shoe, batchShoeTo: size.shoeTo, location: house };
+  const stale = drafts.filter((d) => (Object.keys(batch) as (keyof typeof batch)[]).some((k) => d[k] !== batch[k]));
 
   const blank = (p: Partial<Draft>): Draft => ({
-    id: newId(), type: "other", description: "", brand: "", occasion: "casual", tags: [], location: house, photoId: null,
-    batchClothing: size.clothing, batchShoe: size.shoe, label: null, manualSize: null, touched: [], ai: "none", note: "", ...p,
+    id: newId(), type: "other", sub: null, description: "", brand: "", tags: [], photoId: null, ...batch,
+    label: null, manualSize: null, manualTo: null, touched: [], ai: "none", note: "", ...p,
   });
   const push = (more: Draft[], photos: Photo[] = []) =>
     save((d) => ({ photos, queue: { kidId: kid.id, drafts: [...(d.queue?.kidId === kid.id ? d.queue.drafts : []), ...more] } }));
@@ -86,9 +87,9 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
   async function convert() {
     setBusy("Reading your list…");
     try {
-      const guesses = await readList(apiKey, list, choicesFor(kid, prefs), kid.shoeSize);
+      const guesses = await readList(apiKey, list, choicesForAi(kid, prefs, items), kid.shoeSize);
       const more = guesses.flatMap((g) => Array.from({ length: g.quantity }, () =>
-        blank({ type: g.type, description: g.description, brand: g.brand, occasion: g.occasion, label: g.label, ai: "done" })));
+        blank({ type: g.type, sub: g.sub, description: g.description, brand: g.brand, tags: g.tags, label: g.label, ai: "done" })));
       if (!more.length) toast("No clothes found in that list.", { bad: true });
       else {
         await push(more);
@@ -110,8 +111,8 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
       const items = ready.map((x, i): Item => {
         const s = draftSize(x, categoryOf(x.type, d.prefs).footwear);
         return {
-          id: x.id, kidId: kid.id, type: x.type, description: x.description.trim(), size: s.size, sizeSource: s.source, fitsLike: null,
-          fitsNow: false, brand: x.brand.trim(), occasion: x.occasion, tags: x.tags, location: x.location, gone: false, photoId: x.photoId, createdAt: t + i,
+          id: x.id, kidId: kid.id, type: x.type, sub: x.sub, description: x.description.trim(), size: s.size, sizeTo: s.to, sizeSource: s.source, fitsLike: null,
+          fitsNow: false, brand: x.brand.trim(), tags: x.tags, location: x.location, gone: false, photoId: x.photoId, createdAt: t + i,
         };
       });
       return { items, queue: null };
@@ -131,10 +132,8 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
           <Chip on={same(now)} onClick={() => setSize(now)}>Wearing now</Chip>
           <Chip on={same(up)} onClick={() => setSize(up)}>Next size up</Chip>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Clothes"><SizeSelect shoes={false} value={size.clothing} onChange={(v) => v && setSize({ ...size, clothing: v })} /></Field>
-          <Field label="Shoes"><SizeSelect shoes value={size.shoe} onChange={(v) => v && setSize({ ...size, shoe: v })} /></Field>
-        </div>
+        <SizeRange label="Clothes" shoes={false} from={size.clothing} to={size.clothingTo} onChange={(clothing, clothingTo) => setSize({ ...size, clothing, clothingTo })} />
+        <SizeRange label="Shoes and socks" shoes from={size.shoe} to={size.shoeTo} onChange={(shoe, shoeTo) => setSize({ ...size, shoe, shoeTo })} />
         {kid.hasOtherHouse && (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Which house?">
             <Chip on={house === "home"} onClick={() => setHouse("home")}>With us</Chip>
@@ -143,7 +142,7 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
         )}
         <p className="text-xs text-dim">Used for everything you add next, unless a label can be read.</p>
         {stale.length > 0 && (
-          <button className="btn btn-soft w-full" onClick={() => attempt(() => save((d) => d.queue ? { queue: { ...d.queue, drafts: d.queue.drafts.map((x) => ({ ...x, batchClothing: size.clothing, batchShoe: size.shoe, location: house })) } } : {}))}>
+          <button className="btn btn-soft w-full" onClick={() => attempt(() => save((d) => d.queue ? { queue: { ...d.queue, drafts: d.queue.drafts.map((x) => ({ ...x, ...batch })) } } : {}))}>
             Also use for the {plural(drafts.length, "item")} below
           </button>
         )}
@@ -221,7 +220,7 @@ function DraftCard({ d, n, kid }: { d: Draft; n: number; kid: Kid }) {
   const edit = (p: Partial<Draft>, field?: string) =>
     void attempt(() => patchDraft(d.id, (x) => ({ ...x, ...p, touched: field && !x.touched.includes(field) ? [...x.touched, field] : x.touched })));
   const text = (field: "description" | "brand", v: string) => { setTyped((t) => ({ ...t, [field]: v })); edit({ [field]: v }, field); };
-  const from = { manual: "You chose this", label: `From the label${d.label?.text ? `: "${d.label.text}"` : ""}`, batch: "Batch size" }[s.source];
+  const from = { manual: "You chose this", label: `From the label${d.label?.text ? `: "${d.label.text}"` : ""}`, batch: d.label?.text ? `Batch size. The label says "${d.label.text}"` : "Batch size" }[s.source];
 
   async function remove() {
     const at = data().queue?.drafts.findIndex((x) => x.id === d.id) ?? 0;
@@ -253,10 +252,16 @@ function DraftCard({ d, n, kid }: { d: Draft; n: number; kid: Kid }) {
         )}
         <div className="min-w-0 flex-1 space-y-2">
           <input className="field" aria-label={`Description, item ${n}`} placeholder="Description" maxLength={120} value={typed.description ?? d.description} onChange={(e) => text("description", e.target.value)} />
-          <select className="field" aria-label={`Category, item ${n}`} value={d.type} onChange={(e) => edit({ type: e.target.value }, "type")}>
+          <select className="field" aria-label={`Category, item ${n}`} value={d.type} onChange={(e) => edit({ type: e.target.value, sub: null }, "type")}>
             {!cats.some((c) => c.value === d.type) && <option value={d.type}>{cat.label}</option>}
             {cats.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
+          {subsOf(d.type, prefs).length > 0 && (
+            <select className="field" aria-label={`Sub-category, item ${n}`} value={subOf(d, prefs)?.value ?? ""} onChange={(e) => edit({ sub: e.target.value || null }, "sub")}>
+              <option value="">Sub-category not set</option>
+              {subsOf(d.type, prefs).map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+            </select>
+          )}
         </div>
         <button className="btn-icon -mr-2 -mt-1" aria-label={`Remove item ${n}`} onClick={remove}><Trash2 className="size-5" /></button>
       </div>
@@ -267,25 +272,20 @@ function DraftCard({ d, n, kid }: { d: Draft; n: number; kid: Kid }) {
           {apiKey && <button className="btn underline" onClick={() => attempt(() => readDrafts([d.id]))}>Read it</button>}
         </div>
       )}
-      <div className="grid grid-cols-2 items-end gap-3">
-        <Field label={cat.footwear ? "Shoe size" : "Size"}><SizeSelect shoes={cat.footwear} value={s.size} onChange={(v) => v && edit({ manualSize: v })} /></Field>
-        <PhotoButton camera className="btn btn-soft px-2 text-sm" disabled={labelBusy || !apiKey} onFiles={label}>
+      <SizeRange label={cat.footwear ? "Shoe size" : "Size"} shoes={cat.footwear} from={s.size} to={s.to} onChange={(manualSize, manualTo) => edit({ manualSize, manualTo })} />
+      <div className="flex items-center gap-3">
+        <PhotoButton camera className="btn btn-soft shrink-0 px-3 text-sm" disabled={labelBusy || !apiKey} onFiles={label}>
           {labelBusy ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />} {labelBusy ? "Reading…" : "Photograph label"}
         </PhotoButton>
+        <p className={`min-w-0 text-xs font-semibold ${s.source === "label" ? "text-primary" : "text-dim"}`}>{sizeLabel(s.size, s.to)} · {from}</p>
       </div>
-      <p className={`text-xs font-semibold ${s.source === "label" ? "text-primary" : "text-dim"}`}>{sizeLabel(s.size)} · {from}</p>
       <details>
         <summary className="min-h-11 content-center text-sm font-bold">
-          More details{[d.brand, d.occasion !== "casual" && OCCASIONS.find((o) => o.value === d.occasion)?.label, ...d.tags, d.location === "other" && houseName(kid)].filter(Boolean).map((x) => ` · ${x}`)}
+          More details{[d.brand, ...d.tags, d.location === "other" && houseName(kid)].filter(Boolean).map((x) => ` · ${x}`)}
         </summary>
         <div className="space-y-3 pt-2">
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Brand"><input className="field" maxLength={60} value={typed.brand ?? d.brand} onChange={(e) => text("brand", e.target.value)} /></Field>
-            <Field label="For"><select className="field" value={d.occasion} onChange={(e) => edit({ occasion: e.target.value as Occasion }, "occasion")}>
-              {OCCASIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select></Field>
-          </div>
-          <TagPicker tags={d.tags} onChange={(tags) => edit({ tags })} />
+          <Field label="Brand"><input className="field" maxLength={60} value={typed.brand ?? d.brand} onChange={(e) => text("brand", e.target.value)} /></Field>
+          <TagPicker tags={d.tags} onChange={(tags) => edit({ tags }, "tags")} />
           {kid.hasOtherHouse && (
             <div className="flex flex-wrap gap-2">
               <Chip on={d.location === "home"} onClick={() => edit({ location: "home" })}>With us</Chip>

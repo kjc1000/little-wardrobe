@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import { EMPTY_PREFS, type Draft, type Item, type Kid, type Prefs } from "./domain";
+import { currentDraft, currentItem, currentPrefs, type Draft, type Item, type Kid, type Prefs } from "./domain";
 
 export type Queue = { kidId: string; drafts: Draft[] };
 export type Photo = { id: string; blob: Blob };
@@ -48,9 +48,9 @@ export async function loadAll(): Promise<Data> {
   ]);
   return {
     kids: kids.sort((a, b) => a.createdAt - b.createdAt),
-    items: items.sort((a, b) => b.createdAt - a.createdAt),
-    prefs: (prefs as Prefs | undefined) ?? EMPTY_PREFS,
-    queue: (queue as Queue | undefined) ?? null,
+    items: items.map(currentItem).sort((a, b) => b.createdAt - a.createdAt),
+    prefs: currentPrefs(prefs as Prefs | undefined),
+    queue: queue ? { ...(queue as Queue), drafts: (queue as Queue).drafts.map(currentDraft) } : null,
     apiKey: (apiKey as string | undefined) ?? "",
     lastBackup: (lastBackup as number | undefined) ?? null,
   };

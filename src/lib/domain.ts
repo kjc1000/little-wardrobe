@@ -1,7 +1,6 @@
 // Pure wardrobe rules: categories, sizes, grouping and gaps. No storage or UI in here.
 
 export type Location = "home" | "other";
-export type Occasion = "casual" | "school" | "occasion";
 export type SizeSource = "batch" | "label" | "manual";
 
 export type Kid = {
@@ -23,13 +22,16 @@ export type Item = {
   id: string;
   kidId: string;
   type: string;
+  /** Sub-category, such as "joggers" within trousers. */
+  sub: string | null;
   description: string;
   size: string;
+  /** The largest size covered, when one item covers several (8-10 years is 8-9 to 9-10). */
+  sizeTo: string | null;
   sizeSource: SizeSource;
   fitsLike: string | null;
   fitsNow: boolean;
   brand: string;
-  occasion: Occasion;
   tags: string[];
   location: Location;
   gone: boolean;
@@ -38,8 +40,22 @@ export type Item = {
 };
 
 export type CustomCategory = { value: string; label: string; footwear: boolean };
-export type Prefs = { custom: CustomCategory[]; hidden: string[]; targets: Record<string, number> };
-export const EMPTY_PREFS: Prefs = { custom: [], hidden: [], targets: {} };
+export type Sub = { value: string; label: string };
+export type Prefs = {
+  custom: CustomCategory[];
+  hidden: string[];
+  /** Keyed by category, or by "category/sub-category". */
+  targets: Record<string, number>;
+  subs: Record<string, Sub[]>;
+};
+export const DEFAULT_SUBS: Record<string, Sub[]> = {
+  trousers: [
+    { value: "joggers", label: "Joggers" },
+    { value: "leggings", label: "Leggings" },
+    { value: "jeans", label: "Jeans" },
+  ],
+};
+export const EMPTY_PREFS: Prefs = { custom: [], hidden: [], targets: {}, subs: DEFAULT_SUBS };
 
 export type Category = { value: string; label: string; singular: string; target: number; footwear: boolean };
 
@@ -57,7 +73,7 @@ export const BUILT_IN: Category[] = [
   cat("pyjamas", "Pyjamas", "Pyjamas", 3),
   cat("coat", "Coats & jackets", "Coat", 1),
   cat("underwear", "Underwear", "Underwear", 7),
-  cat("socks", "Socks", "Socks", 7),
+  cat("socks", "Socks", "Socks", 7, true),
   cat("trainers", "Trainers", "Trainers", 1, true),
   cat("shoes-casual", "Casual shoes", "Casual shoes", 1, true),
   cat("sandals", "Sandals & crocs", "Sandals / crocs", 1, true),
@@ -68,11 +84,6 @@ const OTHER = BUILT_IN[BUILT_IN.length - 1]!;
 
 export const TAGS = ["nursery", "school", "holiday", "smart", "summer", "winter", "hand-me-down"];
 export const COLORS = ["coral", "sage", "sky", "sun"];
-export const OCCASIONS: { value: Occasion; label: string }[] = [
-  { value: "casual", label: "Casual" },
-  { value: "school", label: "Nursery / school" },
-  { value: "occasion", label: "Occasion" },
-];
 
 export function slugify(label: string) {
   return label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -100,6 +111,12 @@ export function defaultTarget(c: Category, p: Prefs) {
 export function targetFor(kid: Kid, c: Category, p: Prefs) {
   return kid.targets[c.value] ?? defaultTarget(c, p);
 }
+export const subsOf = (type: string, p: Prefs): Sub[] => p.subs[type] ?? [];
+/** Null when it isn't set, or when that sub-category has since been removed. */
+export const subOf = (i: { type: string; sub: string | null }, p: Prefs) => subsOf(i.type, p).find((s) => s.value === i.sub) ?? null;
+export const subKey = (type: string, sub: string) => `${type}/${sub}`;
+/** Sub-category targets are optional, so this is 0 unless one has been set. */
+export const subTargetFor = (kid: Kid, key: string, p: Prefs) => kid.targets[key] ?? p.targets[key] ?? 0;
 export const houseName = (k: Kid) => k.otherHouseLabel.trim() || "Other house";
 
 // ---------- Sizes ----------
@@ -130,14 +147,40 @@ export const isShoeSize = (v: string) => v.startsWith("UK ");
 export const isKnownSize = (v: unknown): v is string =>
   typeof v === "string" && (CLOTHING_SIZES.includes(v) || !!shoe(v));
 
-export function sizeLabel(v: string): string {
+/** The upper size, or null unless it's the same kind of size and really is bigger. */
+export function upTo(from: string, to: string | null | undefined): string | null {
+  if (!to) return null;
+  const [a, b] = [shoe(from), shoe(to)];
+  if (a && b) return b.n > a.n ? to : null;
+  const i = CLOTHING_SIZES.indexOf(from);
+  return i >= 0 && CLOTHING_SIZES.indexOf(to) > i ? to : null;
+}
+const ends = (v: string) => v.replace("m", "").split("-") as [string, string];
+
+export function sizeLabel(v: string, to?: string | null): string {
   const s = shoe(v);
+  const top = upTo(v, to);
+  if (top) {
+    const t = shoe(top);
+    if (s && t) {
+      const inf = (x: Shoe) => x.n < 14;
+      const uk = inf(s) === inf(t) ? `${s.uk.replace(" inf", "")}-${t.uk}` : `${s.uk} to ${t.uk}`;
+      return `${uk} (EU ${s.eu}-${t.eu})`;
+    }
+    const [a, b] = [ends(v)[0], ends(top)[1]];
+    if (v.endsWith("m") === top.endsWith("m")) return `${a}-${b} ${v.endsWith("m") ? "months" : "years"}`;
+    return `${a} months to ${b} years`;
+  }
   if (s) return `${s.uk} (EU ${s.eu})`;
   if (v.endsWith("m")) return `${v.slice(0, -1)} months`;
   return `${v} years`;
 }
 /** Compact version for badges. */
-export function sizeShort(v: string): string {
+export function sizeShort(v: string, to?: string | null): string {
+  if (upTo(v, to)) {
+    const long = sizeLabel(v, to);
+    return shoe(v) ? `UK ${long.replace(/ \(.*/, "")}` : long.replace(" months", "m").replace(" years", " yrs");
+  }
   const s = shoe(v);
   return s ? `UK ${s.uk}` : v.endsWith("m") ? v : `${v} yrs`;
 }
@@ -182,30 +225,42 @@ function stepsUp(kid: Kid, size: string): number | null {
   const j = CLOTHING_SIZES.indexOf(kid.clothingSize);
   return i < 0 || j < 0 ? null : i - j;
 }
+type Sized = Pick<Item, "size" | "sizeTo" | "fitsLike" | "fitsNow">;
 export const realSize = (i: Pick<Item, "size" | "fitsLike">) => i.fitsLike ?? i.size;
+const topSize = (i: Pick<Item, "size" | "sizeTo" | "fitsLike">) => i.fitsLike ?? upTo(i.size, i.sizeTo) ?? i.size;
 
-export function bandOf(kid: Kid, item: Pick<Item, "size" | "fitsLike" | "fitsNow">): Band {
+/** Decided by the smallest size covered: once that fits, it's being worn now. */
+export function bandOf(kid: Kid, item: Sized): Band {
   if (item.fitsNow) return "now";
   const d = stepsUp(kid, realSize(item));
   // 0.5 and 1.5 only happen with half shoe sizes.
   if (d === null || d <= 0.5) return "now";
   return d <= 1.5 ? "next" : "older";
 }
-export function maybeSmall(kid: Kid, item: Pick<Item, "size" | "fitsLike" | "fitsNow">) {
-  return !item.fitsNow && (stepsUp(kid, realSize(item)) ?? 0) < 0;
+/** Only once even the largest size covered is too small. */
+export function maybeSmall(kid: Kid, item: Sized) {
+  return !item.fitsNow && (stepsUp(kid, topSize(item)) ?? 0) < 0;
+}
+/** Worn now, and covers the next size as well. */
+export function alsoNext(kid: Kid, item: Sized) {
+  return !item.fitsNow && bandOf(kid, item) === "now" && (stepsUp(kid, topSize(item)) ?? 0) >= 1;
 }
 
-export type Gap = { cat: Category; have: number; target: number; size: string | null };
+export type Gap = { cat: Category; sub: Sub | null; have: number; target: number; size: string | null };
 export function gapsFor(kid: Kid, items: Item[], p: Prefs): Gap[] {
-  const next = items.filter((i) => i.kidId === kid.id && !i.gone && bandOf(kid, i) === "next");
+  const next = items.filter((i) => i.kidId === kid.id && !i.gone && (bandOf(kid, i) === "next" || alsoNext(kid, i)));
   return categoriesFor(kid, p)
     .filter((c) => c.value !== "other")
-    .map((c) => ({
-      cat: c,
-      have: next.filter((i) => i.type === c.value).length,
-      target: targetFor(kid, c, p),
-      size: nextSize(c.footwear ? kid.shoeSize : kid.clothingSize),
-    }))
+    .flatMap((c) => {
+      const mine = next.filter((i) => i.type === c.value);
+      const size = nextSize(c.footwear ? kid.shoeSize : kid.clothingSize);
+      return [
+        { cat: c, sub: null, have: mine.length, target: targetFor(kid, c, p), size },
+        ...subsOf(c.value, p).map((s) => ({
+          cat: c, sub: s, have: mine.filter((i) => i.sub === s.value).length, target: subTargetFor(kid, subKey(c.value, s.value), p), size,
+        })),
+      ];
+    })
     .filter((g) => g.size !== null && g.have < g.target)
     .sort((a, b) => a.have / a.target - b.have / b.target);
 }
@@ -217,26 +272,35 @@ export function moveUp(kid: Kid, items: Item[], kind: "clothes" | "shoes"): { ki
   const moved = kind === "shoes" ? { ...kid, shoeSize: to } : { ...kid, clothingSize: to };
   const changed = items
     .filter((i) => i.kidId === kid.id && i.fitsNow && isShoeSize(realSize(i)) === (kind === "shoes"))
-    .filter((i) => (stepsUp(moved, realSize(i)) ?? 1) <= 0)
+    .filter((i) => (stepsUp(moved, topSize(i)) ?? 1) <= 0)
     .map((i) => ({ ...i, fitsNow: false }));
   return { kid: moved, items: changed };
 }
 
 // ---------- Drafts (things waiting to be checked) ----------
-export type LabelRead = { text: string; clothing: string | null; shoe: string | null };
+export type LabelRead = {
+  text: string;
+  clothing: string | null;
+  clothingTo: string | null;
+  shoe: string | null;
+  shoeTo: string | null;
+};
 export type Draft = {
   id: string;
   type: string;
+  sub: string | null;
   description: string;
   brand: string;
-  occasion: Occasion;
   tags: string[];
   location: Location;
   photoId: string | null;
   batchClothing: string;
+  batchClothingTo: string | null;
   batchShoe: string;
+  batchShoeTo: string | null;
   label: LabelRead | null;
   manualSize: string | null;
+  manualTo: string | null;
   /** Fields the user has edited, which Claude must not overwrite. */
   touched: string[];
   ai: "none" | "reading" | "done" | "failed";
@@ -244,9 +308,37 @@ export type Draft = {
 };
 
 /** Your own choice wins, then the label, then the batch size. */
-export function draftSize(d: Draft, footwear: boolean): { size: string; source: SizeSource } {
-  if (d.manualSize && isShoeSize(d.manualSize) === footwear) return { size: d.manualSize, source: "manual" };
-  const read = footwear ? d.label?.shoe : d.label?.clothing;
-  if (read) return { size: read, source: "label" };
-  return { size: footwear ? d.batchShoe : d.batchClothing, source: "batch" };
+export function draftSize(d: Draft, footwear: boolean): { size: string; to: string | null; source: SizeSource } {
+  const pick = (size: string, to: string | null | undefined, source: SizeSource) => ({ size, to: upTo(size, to), source });
+  if (d.manualSize && isShoeSize(d.manualSize) === footwear) return pick(d.manualSize, d.manualTo, "manual");
+  if (footwear) return d.label?.shoe ? pick(d.label.shoe, d.label.shoeTo, "label") : pick(d.batchShoe, d.batchShoeTo, "batch");
+  return d.label?.clothing ? pick(d.label.clothing, d.label.clothingTo, "label") : pick(d.batchClothing, d.batchClothingTo, "batch");
 }
+
+/** An item whose size is the wrong kind for its category, such as socks saved before they used shoe sizes. */
+export function needsSizeCheck(i: Item, p: Prefs) {
+  const known = [...BUILT_IN, ...activeCategories(p)].find((c) => c.value === i.type);
+  return !!known && known.footwear !== isShoeSize(i.size);
+}
+
+// ---------- Data saved by earlier versions ----------
+// Applied whenever data is read, so nothing on the phone has to be rewritten in one go.
+type Old<T> = Partial<T> & { occasion?: unknown };
+function tagsWithOccasion(o: { tags?: string[]; occasion?: unknown }) {
+  const extra = o.occasion === "school" ? "nursery" : o.occasion === "occasion" ? "smart" : null;
+  const tags = o.tags ?? [];
+  return extra && !tags.includes(extra) ? [...tags, extra] : tags;
+}
+export function currentItem(old: Old<Item>): Item {
+  const { occasion: _, ...i } = old;
+  return { ...(i as Item), tags: tagsWithOccasion(old), sub: i.sub ?? null, sizeTo: i.sizeTo ?? null };
+}
+export function currentDraft(old: Old<Draft>): Draft {
+  const { occasion: _, ...d } = old;
+  return {
+    ...(d as Draft), tags: tagsWithOccasion(old), sub: d.sub ?? null, manualTo: d.manualTo ?? null,
+    batchClothingTo: d.batchClothingTo ?? null, batchShoeTo: d.batchShoeTo ?? null,
+    label: d.label ? { ...d.label, clothingTo: d.label.clothingTo ?? null, shoeTo: d.label.shoeTo ?? null } : null,
+  };
+}
+export const currentPrefs = (old: Partial<Prefs> | undefined): Prefs => ({ ...EMPTY_PREFS, ...old });

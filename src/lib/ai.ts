@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { CLOTHING_SIZES, shoeFromEu, shoeFromUk, type Category, type LabelRead, type Occasion } from "./domain";
+import { CLOTHING_SIZES, shoeFromEu, shoeFromUk, subKey, subsOf, upTo, type Category, type LabelRead, type Prefs } from "./domain";
 import { toBase64 } from "./images";
 
 export const MODEL = "claude-haiku-5-5";
@@ -35,40 +35,53 @@ const object = (properties: Record<string, object>) => ({
 const sizeFields = {
   size_text: nullable({ type: "string", description: "The size exactly as printed or written, e.g. '3-4 yrs' or 'EU 25'" }),
   clothing_size: nullable({ type: "string", enum: CLOTHING_SIZES }),
+  clothing_size_to: nullable({ type: "string", enum: CLOTHING_SIZES, description: "Only when the label covers more than one option" }),
   shoe_number: nullable({ type: "number" }),
+  shoe_number_to: nullable({ type: "number", description: "Only when the label covers a range" }),
   shoe_system: nullable({ type: "string", enum: ["UK", "EU"] }),
   shoe_range: nullable({ type: "string", enum: ["infant", "adult"] }),
 };
-const itemFields = (cats: Category[]) => ({
-  category: { type: "string", enum: cats.map((c) => c.value) },
+/** What Claude can choose from when it describes an item. */
+export type Choices = { cats: Category[]; prefs: Prefs; tags: string[] };
+const subKeys = ({ cats, prefs }: Choices) => cats.flatMap((c) => subsOf(c.value, prefs).map((s) => subKey(c.value, s.value)));
+
+const itemFields = (ch: Choices) => ({
+  category: { type: "string", enum: ch.cats.map((c) => c.value) },
+  ...(subKeys(ch).length ? { sub_category: nullable({ type: "string", enum: subKeys(ch) }) } : {}),
   description: { type: "string", description: "Short, e.g. 'Blue dinosaur T-shirt'. No size or brand." },
   brand: nullable({ type: "string" }),
-  occasion: { type: "string", enum: ["casual", "school", "occasion"] },
+  tags: { type: "array", items: { type: "string", enum: ch.tags } },
   ...sizeFields,
 });
 
 const SIZE_RULES = `Sizes:
 - Only report a size you can actually read. Never guess one from how the item looks. If there is no readable size, every size field is null.
-- clothing_size: the matching option for a children's clothing size. "24-36 months" is "2-3". A single age such as "3 years" is the range that starts there, "3-4". A height in cm is null unless an age is printed too.
-- Shoes: give shoe_number and shoe_system (UK or EU), and leave clothing_size null. Numbers of 18 or more are EU. Ignore US sizes when a UK or EU size is shown, and leave the shoe fields null if only a US size is shown.
+- clothing_size: the matching option for a children's clothing size. When the label covers several options, clothing_size is the smallest and clothing_size_to the largest: "8-10 years" is "8-9" to "9-10", and "0-6 months" is "0-3m" to "3-6m". Otherwise clothing_size_to is null. "24-36 months" is "2-3". A single age such as "3 years" is the range that starts there, "3-4". A height in cm is null unless an age is printed too.
+- Shoes: give shoe_number and shoe_system (UK or EU), and leave clothing_size null. For a range such as "6-8½", shoe_number is 6 and shoe_number_to is 8.5; otherwise shoe_number_to is null. Socks usually have shoe sizes. Numbers of 18 or more are EU. Ignore US sizes when a UK or EU size is shown, and leave the shoe fields null if only a US size is shown.
 - shoe_range: "infant" or "adult" only when the text makes it clear, otherwise null.`;
 
 const NOTES: Record<string, string> = {
   tshirt: "short-sleeve tops and vests worn as tops",
   jumper: "jumpers, hoodies, cardigans, sweatshirts",
   trousers: "trousers, leggings, jeans, joggers",
+  socks: "socks, not tights",
   dress: "dresses and skirts",
   underwear: "pants, vests, tights, bodysuits",
   trainers: "sporty shoes",
   "shoes-casual": "boots, wellies and other everyday shoes",
   sandals: "sandals, crocs, flip-flops",
 };
-const system = (cats: Category[]) => `You help a parent in the UK catalogue their children's clothes.
+const system = (ch: Choices) => `You help a parent in the UK catalogue their children's clothes.
 
 Categories:
-${cats.map((c) => `- ${c.value}: ${c.label}${NOTES[c.value] ? ` (${NOTES[c.value]})` : ""}`).join("\n")}
+${ch.cats.map((c) => {
+  const subs = subsOf(c.value, ch.prefs).map((s) => `\n  - ${subKey(c.value, s.value)}: ${s.label}`).join("");
+  return `- ${c.value}: ${c.label}${NOTES[c.value] ? ` (${NOTES[c.value]})` : ""}${subs}`;
+}).join("\n")}
 
-Occasion: "occasion" for party or smart wear, "school" for nursery or school wear, otherwise "casual".
+sub_category, where there is one: pick from the options under the chosen category, or null if none clearly fits.
+
+Tags: only those that are clearly right from what you can see or read, and often none. "smart" is party or formal wear. "school" is school uniform. "nursery" only if nursery is written. "summer" and "winter" are only for clothes that suit just that season.
 Brand: only if it is written or clearly visible, otherwise null.
 
 ${SIZE_RULES}`;
@@ -100,37 +113,47 @@ const str = (v: unknown, max = 120) => (typeof v === "string" ? v.trim().slice(0
 
 /** Turns what Claude read into one of our sizes. The conversion is done here, not by Claude. */
 export function readSizes(r: Record<string, unknown>, kidShoe: string): LabelRead {
-  const n = typeof r.shoe_number === "number" ? r.shoe_number : null;
+  const num = (v: unknown) => (typeof v === "number" ? v : null);
   const range = r.shoe_range === "infant" || r.shoe_range === "adult" ? r.shoe_range : null;
+  const shoeSize = (n: number | null, near: string, as: typeof range) =>
+    n === null ? null : r.shoe_system === "EU" || n >= 18 ? shoeFromEu(n) : shoeFromUk(n, as, near);
+  const shoe = shoeSize(num(r.shoe_number), kidShoe, range);
+  // A range can cross from infant to junior ("12-2"), so try again as junior if it came out smaller.
+  const shoeTo = shoe && (upTo(shoe, shoeSize(num(r.shoe_number_to), shoe, range)) ?? upTo(shoe, shoeSize(num(r.shoe_number_to), shoe, "adult")));
+  const cloth = (v: unknown) => (CLOTHING_SIZES.includes(v as string) ? (v as string) : null);
+  const clothing = cloth(r.clothing_size);
   return {
     text: str(r.size_text, 60),
-    clothing: CLOTHING_SIZES.includes(r.clothing_size as string) ? (r.clothing_size as string) : null,
-    shoe: n === null ? null : r.shoe_system === "EU" || n >= 18 ? shoeFromEu(n) : shoeFromUk(n, range, kidShoe),
+    clothing, clothingTo: clothing && upTo(clothing, cloth(r.clothing_size_to)),
+    shoe, shoeTo,
   };
 }
 
-export type Guess = { type: string; description: string; brand: string; occasion: Occasion; label: LabelRead | null; quantity: number };
+export type Guess = { type: string; description: string; brand: string; sub: string | null; tags: string[]; label: LabelRead | null; quantity: number };
 
-export function readGuess(r: Record<string, unknown>, cats: Category[], kidShoe: string): Guess {
+export function readGuess(r: Record<string, unknown>, ch: Choices, kidShoe: string): Guess {
+  const { cats, prefs } = ch;
   const label = readSizes(r, kidShoe);
   const q = typeof r.quantity === "number" ? Math.round(r.quantity) : 1;
+  const type = cats.some((c) => c.value === r.category) ? (r.category as string) : (cats.find((c) => c.value === "other") ?? cats[0])?.value ?? "other";
   return {
-    type: cats.some((c) => c.value === r.category) ? (r.category as string) : (cats.find((c) => c.value === "other") ?? cats[0])?.value ?? "other",
+    type,
+    sub: subsOf(type, prefs).find((x) => subKey(type, x.value) === r.sub_category)?.value ?? null,
+    tags: Array.isArray(r.tags) ? ch.tags.filter((t) => (r.tags as unknown[]).includes(t)) : [],
     description: str(r.description),
     brand: str(r.brand, 60),
-    occasion: r.occasion === "school" || r.occasion === "occasion" ? r.occasion : "casual",
     label: label.clothing || label.shoe ? label : null,
     quantity: Math.min(MAX_EACH, Math.max(1, q)),
   };
 }
 
-export async function readPhoto(apiKey: string, photo: Blob, cats: Category[], kidShoe: string) {
+export async function readPhoto(apiKey: string, photo: Blob, ch: Choices, kidShoe: string) {
   const r = await ask(
-    apiKey, system(cats),
+    apiKey, system(ch),
     [await image(photo), { type: "text", text: "Describe the one main clothing item in this photo. A pair of shoes or socks is one item." }],
-    object(itemFields(cats)), 4000,
+    object(itemFields(ch)), 4000,
   );
-  return readGuess(r, cats, kidShoe);
+  return readGuess(r, ch, kidShoe);
 }
 
 export async function readLabel(apiKey: string, photo: Blob, kidShoe: string) {
@@ -142,14 +165,14 @@ export async function readLabel(apiKey: string, photo: Blob, kidShoe: string) {
   return { label: readSizes(r, kidShoe), brand: str(r.brand, 60) };
 }
 
-export async function readList(apiKey: string, text: string, cats: Category[], kidShoe: string): Promise<Guess[]> {
-  const schema = object({ items: { type: "array", items: object({ ...itemFields(cats), quantity: { type: "integer" } }) } });
+export async function readList(apiKey: string, text: string, ch: Choices, kidShoe: string): Promise<Guess[]> {
+  const schema = object({ items: { type: "array", items: object({ ...itemFields(ch), quantity: { type: "integer" } }) } });
   const r = await ask(
-    apiKey, system(cats),
+    apiKey, system(ch),
     [{ type: "text", text: `Turn this list into clothing items. quantity is how many of that item there are, normally 1.\n\n<list>\n${text}\n</list>` }],
     schema, 16000,
   );
-  return (Array.isArray(r.items) ? r.items : []).map((i) => readGuess(i as Record<string, unknown>, cats, kidShoe));
+  return (Array.isArray(r.items) ? r.items : []).map((i) => readGuess(i as Record<string, unknown>, ch, kidShoe));
 }
 
 /** Checks the key and access to the model. Doesn't use any credit. */

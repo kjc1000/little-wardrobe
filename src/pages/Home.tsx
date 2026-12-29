@@ -54,7 +54,7 @@ export function Home() {
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {gaps.length === 0 && <span className="text-sm font-semibold text-primary">No gaps in the next size</span>}
                 {gaps.slice(0, 4).map((g) => (
-                  <span key={g.cat.value} className="rounded-full bg-accent px-3 py-1 text-xs font-bold text-on-accent">{g.cat.label} {g.have}/{g.target}</span>
+                  <span key={g.cat.value + (g.sub?.value ?? "")} className="rounded-full bg-accent px-3 py-1 text-xs font-bold text-on-accent">{(g.sub ?? g.cat).label} {g.have}/{g.target}</span>
                 ))}
                 {gaps.length > 4 && <a href={`#/kid/${k.id}?tab=gaps`} className="px-2 py-1 text-xs font-bold underline">+{gaps.length - 4} more</a>}
               </div>

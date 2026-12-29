@@ -10,8 +10,8 @@ const jpg = (s: string) => new Blob([s], { type: "image/jpeg" });
 beforeEach(() => write({ replaceAll: true, queue: null, apiKey: "" }));
 
 it("backs up and restores everything except the API key", async () => {
-  const i = item({ photoId: "p1", description: "Blue top", size: "UK 8 inf", type: "wellies" });
-  const prefs = { ...EMPTY_PREFS, custom: [{ value: "wellies", label: "Wellies", footwear: true }], targets: { tshirt: 9 } };
+  const i = item({ photoId: "p1", description: "Blue top", size: "UK 8 inf", sizeTo: "UK 9 inf", type: "wellies", sub: "red" });
+  const prefs = { ...EMPTY_PREFS, custom: [{ value: "wellies", label: "Wellies", footwear: true }], targets: { tshirt: 9 }, subs: { wellies: [{ value: "red", label: "Red" }] } };
   await write({ kids: [kid({ targets: { socks: 3 } })], items: [i], photos: [{ id: "p1", blob: jpg("PIXELS") }], prefs, apiKey: "sk-secret-value" });
   const before = await loadAll();
   const file = await makeBackup(before, 123);
@@ -24,6 +24,14 @@ it("backs up and restores everything except the API key", async () => {
   const after = await loadAll();
   expect(after).toEqual({ ...before, lastBackup: 123 });
   expect(await (await getPhoto("p1"))!.text()).toBe("PIXELS");
+});
+
+it("still restores a backup from the first version", async () => {
+  const { sub: _s, sizeTo: _t, ...old } = item({ type: "socks" });
+  const v1 = { app: "little-wardrobe", version: 1, savedAt: 5, kids: [kid()], items: [{ ...old, occasion: "school" }], prefs: { custom: [], hidden: ["shorts"], targets: { tshirt: 2 } } };
+  const r = await readBackup(new Blob([zipSync({ "data.json": strToU8(JSON.stringify(v1)) }) as BlobPart]));
+  expect(r.change.items?.[0]).toEqual({ ...old, tags: ["nursery"], sub: null, sizeTo: null });
+  expect(r.change.prefs).toEqual({ ...EMPTY_PREFS, hidden: ["shorts"], targets: { tshirt: 2 } });
 });
 
 it("rejects files that aren't usable backups", async () => {

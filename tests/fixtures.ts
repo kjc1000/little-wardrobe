@@ -6,5 +6,5 @@ export const kid = (p: Partial<Kid> = {}): Kid => ({
 });
 export const item = (p: Partial<Item> = {}): Item => ({
   id: crypto.randomUUID(), kidId: "k", type: "tshirt", description: "", size: "3-4", sizeSource: "batch", fitsLike: null,
-  fitsNow: false, brand: "", occasion: "casual", tags: [], location: "home", gone: false, photoId: null, createdAt: 1, ...p,
+  fitsNow: false, brand: "", sub: null, sizeTo: null, tags: [], location: "home", gone: false, photoId: null, createdAt: 1, ...p,
 });
