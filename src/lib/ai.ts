@@ -81,7 +81,7 @@ ${ch.cats.map((c) => {
 
 sub_category, where there is one: pick from the options under the chosen category, or null if none clearly fits.
 
-Tags: only those that are clearly right from what you can see or read, and often none. "smart" is party or formal wear. "school" is school uniform. "nursery" only if nursery is written. "summer" and "winter" are only for clothes that suit just that season.
+Tags: only those that are clearly right from what you can see or read, and often none. "smart" is party or formal wear. "school" is school uniform. "nursery" only if nursery is written. "christmas" is anything with a Christmas design. "summer" and "winter" are only for clothes that suit just that season.
 Brand: only if it is written or clearly visible, otherwise null.
 
 ${SIZE_RULES}`;
@@ -147,13 +147,18 @@ export function readGuess(r: Record<string, unknown>, ch: Choices, kidShoe: stri
   };
 }
 
+/** Where the top of the item is in the photo, and how far to turn it clockwise to put that at the top. */
+const TURNS = { up: 0, left: 90, down: 180, right: 270 } as const;
+export type Turn = (typeof TURNS)[keyof typeof TURNS];
+export const readTurn = (v: unknown): Turn => TURNS[v as keyof typeof TURNS] ?? 0;
+
 export async function readPhoto(apiKey: string, photo: Blob, ch: Choices, kidShoe: string) {
   const r = await ask(
     apiKey, system(ch),
-    [await image(photo), { type: "text", text: "Describe the one main clothing item in this photo. A pair of shoes or socks is one item." }],
-    object(itemFields(ch)), 4000,
+    [await image(photo), { type: "text", text: "Describe the one main clothing item in this photo. A pair of shoes or socks is one item.\n\ntop_of_item: the edge of the photo that the top of the item points towards. The top is the neckline of a top, dress or coat, the waistband of trousers, shorts or skirts, the cuff of a sock, and the opening of a shoe (not its toe). Look at the photo as it is, without turning it in your head. For shoes seen from directly above, or if you can't tell, answer \"up\"." }],
+    object({ ...itemFields(ch), top_of_item: { type: "string", enum: Object.keys(TURNS) } }), 4000,
   );
-  return readGuess(r, ch, kidShoe);
+  return { guess: readGuess(r, ch, kidShoe), turn: readTurn(r.top_of_item) };
 }
 
 export async function readLabel(apiKey: string, photo: Blob, kidShoe: string) {

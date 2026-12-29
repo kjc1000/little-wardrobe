@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, Plus } from "lucide-react";
 import { KidForm } from "../components/KidForm";
 import { Avatar, Dialog, plural } from "../components/ui";
-import { bandOf, gapsFor, houseName, sizeLabel } from "../lib/domain";
+import { bandOf, categoryOf, gapsFor, houseName, isShoes, separateTag, sizeLabel } from "../lib/domain";
 import { useData } from "../lib/store";
 
 const FORTNIGHT = 14 * 24 * 3600 * 1000;
@@ -34,9 +34,11 @@ export function Home() {
       )}
       <div className="grid gap-4">
         {kids.map((k) => {
-          const mine = items.filter((i) => i.kidId === k.id && !i.gone);
+          const mine = items.filter((i) => i.kidId === k.id && !i.gone && !separateTag(i, prefs));
+          const shoes = mine.filter((i) => isShoes(categoryOf(i.type, prefs)));
+          const clothes = mine.filter((i) => !shoes.includes(i));
           const gaps = gapsFor(k, items, prefs);
-          const count = (b: string) => mine.filter((i) => bandOf(k, i) === b).length;
+          const count = (b: string) => clothes.filter((i) => bandOf(k, i) === b).length;
           return (
             <section key={k.id} className="panel">
               <a href={`#/kid/${k.id}`} className="flex items-center gap-3">
@@ -48,7 +50,7 @@ export function Home() {
                 <ChevronRight aria-hidden className="size-5 text-dim" />
               </a>
               <p className="mt-3 text-sm">
-                <b>{count("now")}</b> wearing now · <b>{count("next")}</b> in the next size
+                <b>{count("now")}</b> wearing now · <b>{count("next")}</b> in the next size · <b>{shoes.length}</b> {shoes.length === 1 ? "pair" : "pairs"} of shoes
                 {k.hasOtherHouse && <> · <b>{mine.filter((i) => i.location === "other").length}</b> at {houseName(k)}</>}
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  EMPTY_PREFS, SHOES, activeCategories, alsoNext, bandOf, categoriesFor, categoryOf, currentItem, draftSize, gapsFor, maybeSmall, moveUp,
-  needsSizeCheck, nextSize, shoeFromEu, shoeFromUk, sizeLabel, sizeShort, type Draft,
+  EMPTY_PREFS, SHOES, activeCategories, alsoNext, bandOf, categoriesFor, categoryOf, currentItem, draftSize, gapsFor, isShoes, maybeSmall, moveUp,
+  needsSizeCheck, nextSize, shoeFromEu, shoeFromUk, separateTag, sizeLabel, sizeOrder, sizeShort, type Draft,
 } from "../src/lib/domain";
 import { item, kid } from "./fixtures";
-import { readGuess, readSizes } from "../src/lib/ai";
+import { readGuess, readSizes, readTurn } from "../src/lib/ai";
 
 describe("grouping", () => {
   it.each([["2-3", "now", true], ["3-4", "now", false], ["4-5", "next", false], ["5-6", "older", false], ["18-24m", "now", true]])(
@@ -115,6 +115,20 @@ describe("items covering several sizes", () => {
   });
 });
 
+it("Christmas clothes never count towards gaps", () => {
+  const i = item({ size: "4-5", tags: ["christmas"] });
+  const have = (p = EMPTY_PREFS) => gapsFor(kid(), [i], p).find((g) => g.cat.value === "tshirt")?.have;
+  expect(separateTag(i, EMPTY_PREFS)).toBe("christmas");
+  expect(have()).toBe(0);
+  expect(have({ ...EMPTY_PREFS, separateTags: [] })).toBe(1);
+});
+
+it("shoes sort by size, and socks aren't shoes", () => {
+  const sizes = ["UK 1", "UK 6.5 inf", "UK 13 inf", "UK 6 inf"].map((size) => item({ size })).sort((a, b) => sizeOrder(a) - sizeOrder(b)).map((i) => i.size);
+  expect(sizes).toEqual(["UK 6 inf", "UK 6.5 inf", "UK 13 inf", "UK 1"]);
+  expect(["trainers", "socks", "coat"].map((t) => isShoes(categoryOf(t, EMPTY_PREFS)))).toEqual([true, false, false]);
+});
+
 it("sub-categories have optional targets of their own", () => {
   const k = kid({ targets: { "trousers/joggers": 3 } });
   const items = [item({ type: "trousers", sub: "joggers", size: "4-5" }), item({ type: "trousers", size: "4-5" })];
@@ -171,6 +185,9 @@ describe("Claude's answers", () => {
     expect(readSizes({ ...none, shoe_number: 25, shoe_system: "EU" }, "UK 6 inf").shoe).toBe("UK 8 inf");
     expect(readSizes({ ...none, shoe_number: 8, shoe_system: "UK" }, "UK 6 inf").shoe).toBe("UK 8 inf");
     expect(readSizes({ ...none, clothing_size: "XL" }, "UK 6 inf").clothing).toBeNull();
+  });
+  it("turns the top of the item to the top", () => {
+    expect(["up", "left", "down", "right", "sideways", undefined].map(readTurn)).toEqual([0, 90, 180, 270, 0, 0]);
   });
   it("tidies bad values", () => {
     expect(readGuess({ category: "hat", quantity: 500 }, choices, "UK 6 inf")).toMatchObject({ type: "other", sub: null, tags: [], quantity: 20, label: null });

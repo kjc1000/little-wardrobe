@@ -1,6 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { getPhoto, type Change, type Data, type Photo } from "./db";
-import { COLORS, DEFAULT_SUBS, currentItem, isKnownSize, isShoeSize, upTo, type Item, type Kid, type Prefs, type Sub } from "./domain";
+import { COLORS, DEFAULT_SUBS, EMPTY_PREFS, currentItem, isKnownSize, isShoeSize, upTo, type Item, type Kid, type Prefs, type Sub } from "./domain";
 
 const APP = "little-wardrobe";
 const VERSION = 2; // 2 added sub-categories and size ranges; version 1 files still restore
@@ -96,6 +96,7 @@ export async function readBackup(file: Blob): Promise<Restore> {
     hidden: strings(p.hidden),
     targets: targets(p.targets),
     subs: subs(p.subs),
+    separateTags: p.separateTags === undefined ? EMPTY_PREFS.separateTags : strings(p.separateTags),
   };
   const savedAt = time(raw.savedAt);
   return {

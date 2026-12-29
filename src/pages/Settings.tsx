@@ -4,7 +4,7 @@ import { KidForm } from "../components/KidForm";
 import { Avatar, Check, Chip, Confirm, Dialog, Field, attempt, messageOf, plural, toast } from "../components/ui";
 import { testKey } from "../lib/ai";
 import { makeBackup, readBackup, type Restore } from "../lib/backup";
-import { BUILT_IN, activeCategories, categoriesFor, categoryOf, defaultTarget, sizeLabel, sizeShort, slugify, subKey, subTargetFor, subsOf, targetFor, type Category, type Item, type Kid } from "../lib/domain";
+import { BUILT_IN, TAGS, activeCategories, categoriesFor, categoryOf, defaultTarget, sizeLabel, sizeShort, slugify, subKey, subTargetFor, subsOf, targetFor, type Category, type Item, type Kid } from "../lib/domain";
 import { data, save, useData } from "../lib/store";
 
 const day = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
@@ -16,7 +16,7 @@ export function Settings() {
   return (
     <div className="space-y-4">
       <h1 className="text-3xl">Settings</h1>
-      <Backup /><ApiKey /><Kids /><PerChild /><Categories /><GivenAway />
+      <Backup /><ApiKey /><Kids /><PerChild /><Categories /><Separate /><GivenAway />
     </div>
   );
 }
@@ -286,6 +286,22 @@ function Subs({ cat }: { cat: Category }) {
         </Confirm>
       )}
     </details>
+  );
+}
+
+function Separate() {
+  const { prefs, items } = useData();
+  const tags = [...new Set([...TAGS, ...prefs.separateTags, ...items.flatMap((i) => i.tags)])];
+  return (
+    <Section title="Kept separate" intro="Clothes with these tags get their own section at the bottom of the page. They're left out of every count and gap.">
+      <div className="flex flex-wrap gap-2">
+        {tags.map((t) => (
+          <Chip key={t} on={prefs.separateTags.includes(t)} onClick={() => void attempt(() => save((d) => ({
+            prefs: { ...d.prefs, separateTags: d.prefs.separateTags.includes(t) ? d.prefs.separateTags.filter((x) => x !== t) : [...d.prefs.separateTags, t] },
+          })))}>{t}</Chip>
+        ))}
+      </div>
+    </Section>
   );
 }
 

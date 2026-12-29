@@ -1,8 +1,8 @@
 // Sends photos to Claude in the background and writes the answers onto the waiting items.
 import { AiError, readLabel, readPhoto, type Choices, type Guess } from "./ai";
-import { getPhoto } from "./db";
+import { getPhoto, type Photo } from "./db";
 import { BUILT_IN, TAGS, categoriesFor, type Category, type Draft, type Item, type Kid, type Prefs } from "./domain";
-import { shrink } from "./images";
+import { rotate, shrink } from "./images";
 import { data, patchDraft, save } from "./store";
 
 /** What Claude may choose from: this child's categories, and always "Other". */
@@ -56,12 +56,39 @@ async function readOne(id: string) {
   try {
     const blob = await getPhoto(draft.photoId);
     if (!blob) throw new AiError("The photo is missing.");
-    const g = await readPhoto(apiKey, await shrink(blob, 768), choicesForAi(kid, prefs, items), kid.shoeSize);
-    await patchDraft(id, (d) => applyGuess(d, g));
+    const { guess, turn } = await readPhoto(apiKey, await shrink(blob, 768), choicesForAi(kid, prefs, items), kid.shoeSize);
+    // If turning fails, the photo just stays as it was.
+    const turned: Photo | null = turn ? await rotate(blob, turn).then((b) => ({ id: crypto.randomUUID(), blob: b }), () => null) : null;
+    await swapPhoto(id, draft.photoId, turned, (d) => applyGuess(d, guess));
   } catch (e) {
     const note = e instanceof AiError ? e.message : "The photo couldn't be read.";
     await patchDraft(id, (d) => ({ ...d, ai: "failed", note }));
   }
+}
+
+/** Updates a waiting item, and its photo too unless that has been turned by hand or replaced meanwhile. */
+function swapPhoto(id: string, from: string, photo: Photo | null, fn: (d: Draft) => Draft) {
+  return save((s) => {
+    const d = s.queue?.drafts.find((x) => x.id === id);
+    if (!s.queue || !d) return {};
+    const use = photo && d.photoId === from && !d.touched.includes("photo");
+    const next = { ...fn(d), ...(use ? { photoId: photo.id } : {}) };
+    return { photos: use ? [photo] : [], queue: { ...s.queue, drafts: s.queue.drafts.map((x) => (x.id === id ? next : x)) } };
+  });
+}
+
+/** The Rotate button. Once used, Claude no longer turns this photo. */
+export async function turnDraft(d: Draft) {
+  const blob = d.photoId && (await getPhoto(d.photoId));
+  if (!d.photoId || !blob) throw new Error("The photo is missing.");
+  const photo = { id: crypto.randomUUID(), blob: await rotate(blob, 90) };
+  await save((s) => {
+    if (!s.queue?.drafts.some((x) => x.id === d.id)) return {};
+    return {
+      photos: [photo],
+      queue: { ...s.queue, drafts: s.queue.drafts.map((x) => (x.id === d.id ? { ...x, photoId: photo.id, touched: [...new Set([...x.touched, "photo"])] } : x)) },
+    };
+  });
 }
 
 /** Reads a label photo. The label photo itself isn't kept. Returns what was printed on it. */

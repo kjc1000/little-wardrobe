@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Camera, Images, Trash2 } from "lucide-react";
+import { Camera, Images, RotateCw, Trash2 } from "lucide-react";
 import { activeCategories, categoryOf, houseName, isShoeSize, needsSizeCheck, sizeLabel, subOf, subsOf, type Item, type Kid } from "../lib/domain";
-import { shrink } from "../lib/images";
+import { getPhoto } from "../lib/db";
+import { rotate, shrink } from "../lib/images";
 import { save, useData } from "../lib/store";
 import { Check, Chip, Confirm, Dialog, Field, PhotoButton, SizeRange, SizeSelect, TagPicker, attempt, newId, toast, usePhoto } from "./ui";
 
@@ -9,6 +10,7 @@ export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose
   const { prefs } = useData();
   const [f, setF] = useState(item);
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
+  const [turning, setTurning] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const saved = usePhoto(f.photoId);
   const set = (p: Partial<Item>) => setF((x) => ({ ...x, ...p }));
@@ -29,6 +31,16 @@ export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose
     } catch {
       toast("That photo couldn't be opened.", { bad: true });
     }
+  }
+  async function turn() {
+    setTurning(true);
+    await attempt(async () => {
+      const from = photo?.blob ?? (f.photoId && (await getPhoto(f.photoId)));
+      if (!from) throw new Error("The photo is missing.");
+      const blob = await rotate(from, 90);
+      setPhoto({ blob, url: URL.createObjectURL(blob) });
+    });
+    setTurning(false);
   }
   async function submit() {
     const photoId = photo ? newId() : f.photoId;
@@ -54,6 +66,7 @@ export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose
         <div className="flex flex-wrap gap-2">
           <PhotoButton camera className="btn btn-soft" onFiles={pick}><Camera className="size-4" /> Take photo</PhotoButton>
           <PhotoButton className="btn btn-soft" onFiles={pick}><Images className="size-4" /> Choose</PhotoButton>
+          {url && <button type="button" className="btn btn-soft" disabled={turning} onClick={turn}><RotateCw className="size-4" /> Rotate</button>}
           {url && <button type="button" className="btn btn-line" onClick={() => { setPhoto(null); set({ photoId: null }); }}>Remove photo</button>}
         </div>
         <Field label="Description"><input className="field" maxLength={120} value={f.description} onChange={(e) => set({ description: e.target.value })} /></Field>
@@ -88,7 +101,7 @@ export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose
         <TagPicker tags={f.tags} onChange={(tags) => set({ tags })} />
         <div className="flex justify-between gap-2 pt-2">
           <button type="button" className="btn text-danger" onClick={() => setDeleting(true)}><Trash2 className="size-4" /> Delete</button>
-          <button className="btn btn-main px-8">Save</button>
+          <button className="btn btn-main px-8" disabled={turning}>Save</button>
         </div>
       </form>
     </Dialog>

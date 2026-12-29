@@ -11,7 +11,7 @@ beforeEach(() => write({ replaceAll: true, queue: null, apiKey: "" }));
 
 it("backs up and restores everything except the API key", async () => {
   const i = item({ photoId: "p1", description: "Blue top", size: "UK 8 inf", sizeTo: "UK 9 inf", type: "wellies", sub: "red" });
-  const prefs = { ...EMPTY_PREFS, custom: [{ value: "wellies", label: "Wellies", footwear: true }], targets: { tshirt: 9 }, subs: { wellies: [{ value: "red", label: "Red" }] } };
+  const prefs = { ...EMPTY_PREFS, custom: [{ value: "wellies", label: "Wellies", footwear: true }], targets: { tshirt: 9 }, separateTags: ["halloween"], subs: { wellies: [{ value: "red", label: "Red" }] } };
   await write({ kids: [kid({ targets: { socks: 3 } })], items: [i], photos: [{ id: "p1", blob: jpg("PIXELS") }], prefs, apiKey: "sk-secret-value" });
   const before = await loadAll();
   const file = await makeBackup(before, 123);

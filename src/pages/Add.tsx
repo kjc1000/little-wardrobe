@@ -1,14 +1,14 @@
 import { useState } from "react";
-import { Camera, Images, List, LoaderCircle, MousePointerClick, ScanText, Trash2 } from "lucide-react";
+import { Camera, Images, List, LoaderCircle, MousePointerClick, RotateCw, ScanText, Trash2 } from "lucide-react";
 import { Avatar, Chip, Confirm, Dialog, Field, PhotoButton, SizeRange, TagPicker, attempt, messageOf, newId, plural, toast, usePhoto } from "../components/ui";
 import { MAX_LIST, readList } from "../lib/ai";
 import {
-  categoriesFor, categoryOf, draftSize, houseName, nextSize, sizeLabel, subOf, subsOf,
+  categoriesFor, categoryOf, draftSize, houseName, isShoes, nextSize, sizeLabel, subOf, subsOf,
   type Draft, type Item, type Kid, type Location,
 } from "../lib/domain";
 import type { Photo } from "../lib/db";
 import { shrink } from "../lib/images";
-import { choicesFor, choicesForAi, readDraftLabel, readDrafts } from "../lib/reader";
+import { choicesFor, choicesForAi, readDraftLabel, readDrafts, turnDraft } from "../lib/reader";
 import { data, patchDraft, save, useData } from "../lib/store";
 
 export function Add({ kidParam, next }: { kidParam: string | null; next: boolean }) {
@@ -47,17 +47,18 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
   const now = { clothing: kid.clothingSize, shoe: kid.shoeSize, clothingTo: null, shoeTo: null };
   const [size, setSize] = useState<{ clothing: string; clothingTo: string | null; shoe: string; shoeTo: string | null }>(() => (last && !startNext ? { clothing: last.batchClothing, clothingTo: last.batchClothingTo, shoe: last.batchShoe, shoeTo: last.batchShoeTo } : startNext ? up : now));
   const [house, setHouse] = useState<Location>(kid.hasOtherHouse && last ? last.location : "home");
+  const [tags, setTags] = useState<string[]>(last?.batchTags ?? []);
   const [mode, setMode] = useState<"photos" | "tap" | "list">("photos");
   const [list, setList] = useState("");
   const [busy, setBusy] = useState("");
   const [discard, setDiscard] = useState(false);
   const same = (a: typeof size) => a.clothing === size.clothing && a.clothingTo === size.clothingTo && a.shoe === size.shoe && a.shoeTo === size.shoeTo;
-  const batch = { batchClothing: size.clothing, batchClothingTo: size.clothingTo, batchShoe: size.shoe, batchShoeTo: size.shoeTo, location: house };
-  const stale = drafts.filter((d) => (Object.keys(batch) as (keyof typeof batch)[]).some((k) => d[k] !== batch[k]));
+  const batch = { batchClothing: size.clothing, batchClothingTo: size.clothingTo, batchShoe: size.shoe, batchShoeTo: size.shoeTo, batchTags: tags, location: house };
+  const stale = drafts.filter((d) => (Object.keys(batch) as (keyof typeof batch)[]).some((k) => String(d[k]) !== String(batch[k])));
 
   const blank = (p: Partial<Draft>): Draft => ({
-    id: newId(), type: "other", sub: null, description: "", brand: "", tags: [], photoId: null, ...batch,
-    label: null, manualSize: null, manualTo: null, touched: [], ai: "none", note: "", ...p,
+    id: newId(), type: "other", sub: null, description: "", brand: "", photoId: null, ...batch,
+    label: null, manualSize: null, manualTo: null, touched: [], ai: "none", note: "", ...p, tags: [...new Set([...tags, ...(p.tags ?? [])])],
   });
   const push = (more: Draft[], photos: Photo[] = []) =>
     save((d) => ({ photos, queue: { kidId: kid.id, drafts: [...(d.queue?.kidId === kid.id ? d.queue.drafts : []), ...more] } }));
@@ -103,10 +104,12 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
   }
   async function saveAll() {
     let n = 0;
+    let allShoes = false;
     const ok = await attempt(() => save((d) => {
       // Uses the latest saved version, so nothing typed a moment ago is missed.
       const ready = d.queue?.drafts ?? [];
       n = ready.length;
+      allShoes = ready.every((x) => isShoes(categoryOf(x.type, d.prefs)));
       const t = Date.now();
       const items = ready.map((x, i): Item => {
         const s = draftSize(x, categoryOf(x.type, d.prefs).footwear);
@@ -119,7 +122,7 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
     }));
     if (!ok) return;
     toast(`Added ${plural(n, "item")} to ${kid.name}'s wardrobe`);
-    location.hash = `#/kid/${kid.id}`;
+    location.hash = `#/kid/${kid.id}${allShoes ? "?tab=shoes" : ""}`;
   }
 
   const reading = drafts.filter((d) => d.ai === "reading").length;
@@ -127,7 +130,7 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
   return (
     <>
       <section className="panel mt-4 space-y-3">
-        <h2 className="text-lg">Size for this batch</h2>
+        <h2 className="text-lg">This batch</h2>
         <div className="flex flex-wrap gap-2">
           <Chip on={same(now)} onClick={() => setSize(now)}>Wearing now</Chip>
           <Chip on={same(up)} onClick={() => setSize(up)}>Next size up</Chip>
@@ -140,9 +143,13 @@ function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; draft
             <Chip on={house === "other"} onClick={() => setHouse("other")}>{houseName(kid)}</Chip>
           </div>
         )}
-        <p className="text-xs text-dim">Used for everything you add next, unless a label can be read.</p>
+        <details>
+          <summary className="min-h-11 content-center text-sm font-bold">Tags for this batch{tags.map((t) => ` · ${t}`)}</summary>
+          <TagPicker tags={tags} onChange={setTags} />
+        </details>
+        <p className="text-xs text-dim">Used for everything you add next. A size read from a label is used instead.</p>
         {stale.length > 0 && (
-          <button className="btn btn-soft w-full" onClick={() => attempt(() => save((d) => d.queue ? { queue: { ...d.queue, drafts: d.queue.drafts.map((x) => ({ ...x, ...batch })) } } : {}))}>
+          <button className="btn btn-soft w-full" onClick={() => attempt(() => save((d) => d.queue ? { queue: { ...d.queue, drafts: d.queue.drafts.map((x) => ({ ...x, ...batch, tags: [...new Set([...x.tags.filter((t) => !x.batchTags.includes(t)), ...tags])] })) } } : {}))}>
             Also use for the {plural(drafts.length, "item")} below
           </button>
         )}
@@ -211,6 +218,7 @@ function DraftCard({ d, n, kid }: { d: Draft; n: number; kid: Kid }) {
   const { prefs, apiKey } = useData();
   const url = usePhoto(d.photoId);
   const [labelBusy, setLabelBusy] = useState(false);
+  const [turning, setTurning] = useState(false);
   const [zoom, setZoom] = useState(false);
   // Local text so typing never waits for storage.
   const [typed, setTyped] = useState<{ description?: string; brand?: string }>({});
@@ -246,9 +254,15 @@ function DraftCard({ d, n, kid }: { d: Draft; n: number; kid: Kid }) {
     <article className="panel space-y-3" aria-label={`Item ${n}: ${name}`}>
       <div className="flex gap-3">
         {d.photoId && (
-          <button className="size-24 shrink-0 overflow-hidden rounded-2xl bg-soft" aria-label={`See photo ${n} larger`} onClick={() => setZoom(true)}>
+          <div className="shrink-0">
+          <button className="block size-24 shrink-0 overflow-hidden rounded-2xl bg-soft" aria-label={`See photo ${n} larger`} onClick={() => setZoom(true)}>
             {url && <img src={url} alt="" className="size-full object-cover" />}
           </button>
+          <button className="btn w-24 px-1 text-sm" aria-label={`Rotate photo ${n}`} disabled={turning}
+            onClick={async () => { setTurning(true); await attempt(() => turnDraft(d)); setTurning(false); }}>
+            <RotateCw className="size-4" /> Rotate
+          </button>
+          </div>
         )}
         <div className="min-w-0 flex-1 space-y-2">
           <input className="field" aria-label={`Description, item ${n}`} placeholder="Description" maxLength={120} value={typed.description ?? d.description} onChange={(e) => text("description", e.target.value)} />

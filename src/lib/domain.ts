@@ -47,6 +47,8 @@ export type Prefs = {
   /** Keyed by category, or by "category/sub-category". */
   targets: Record<string, number>;
   subs: Record<string, Sub[]>;
+  /** Items with one of these tags are shown on their own and never counted. */
+  separateTags: string[];
 };
 export const DEFAULT_SUBS: Record<string, Sub[]> = {
   trousers: [
@@ -55,7 +57,7 @@ export const DEFAULT_SUBS: Record<string, Sub[]> = {
     { value: "jeans", label: "Jeans" },
   ],
 };
-export const EMPTY_PREFS: Prefs = { custom: [], hidden: [], targets: {}, subs: DEFAULT_SUBS };
+export const EMPTY_PREFS: Prefs = { custom: [], hidden: [], targets: {}, subs: DEFAULT_SUBS, separateTags: ["christmas"] };
 
 export type Category = { value: string; label: string; singular: string; target: number; footwear: boolean };
 
@@ -82,7 +84,7 @@ export const BUILT_IN: Category[] = [
 ];
 const OTHER = BUILT_IN[BUILT_IN.length - 1]!;
 
-export const TAGS = ["nursery", "school", "holiday", "smart", "summer", "winter", "hand-me-down"];
+export const TAGS = ["nursery", "school", "holiday", "smart", "summer", "winter", "christmas", "hand-me-down"];
 export const COLORS = ["coral", "sage", "sky", "sun"];
 
 export function slugify(label: string) {
@@ -111,6 +113,10 @@ export function defaultTarget(c: Category, p: Prefs) {
 export function targetFor(kid: Kid, c: Category, p: Prefs) {
   return kid.targets[c.value] ?? defaultTarget(c, p);
 }
+/** Shoes have their own tab. Socks use shoe sizes but stay with the clothes. */
+export const isShoes = (c: Category) => c.footwear && c.value !== "socks";
+/** The tag that keeps this item apart from the everyday clothes, if any. */
+export const separateTag = (i: Pick<Item, "tags">, p: Prefs) => p.separateTags.find((t) => i.tags.includes(t)) ?? null;
 export const subsOf = (type: string, p: Prefs): Sub[] => p.subs[type] ?? [];
 /** Null when it isn't set, or when that sub-category has since been removed. */
 export const subOf = (i: { type: string; sub: string | null }, p: Prefs) => subsOf(i.type, p).find((s) => s.value === i.sub) ?? null;
@@ -212,6 +218,11 @@ export function shoeFromUk(k: number, range: "infant" | "adult" | null, near: st
 }
 
 // ---------- Grouping ----------
+/** For sorting smallest to largest. */
+export function sizeOrder(i: Pick<Item, "size" | "fitsLike">) {
+  const v = realSize(i);
+  return shoe(v)?.n ?? CLOTHING_SIZES.indexOf(v);
+}
 export type Band = "now" | "next" | "older";
 
 /** Steps up from the child's current size, or null when it can't be compared. */
@@ -248,7 +259,7 @@ export function alsoNext(kid: Kid, item: Sized) {
 
 export type Gap = { cat: Category; sub: Sub | null; have: number; target: number; size: string | null };
 export function gapsFor(kid: Kid, items: Item[], p: Prefs): Gap[] {
-  const next = items.filter((i) => i.kidId === kid.id && !i.gone && (bandOf(kid, i) === "next" || alsoNext(kid, i)));
+  const next = items.filter((i) => i.kidId === kid.id && !i.gone && !separateTag(i, p) && (bandOf(kid, i) === "next" || alsoNext(kid, i)));
   return categoriesFor(kid, p)
     .filter((c) => c.value !== "other")
     .flatMap((c) => {
@@ -298,6 +309,7 @@ export type Draft = {
   batchClothingTo: string | null;
   batchShoe: string;
   batchShoeTo: string | null;
+  batchTags: string[];
   label: LabelRead | null;
   manualSize: string | null;
   manualTo: string | null;
@@ -337,7 +349,7 @@ export function currentDraft(old: Old<Draft>): Draft {
   const { occasion: _, ...d } = old;
   return {
     ...(d as Draft), tags: tagsWithOccasion(old), sub: d.sub ?? null, manualTo: d.manualTo ?? null,
-    batchClothingTo: d.batchClothingTo ?? null, batchShoeTo: d.batchShoeTo ?? null,
+    batchClothingTo: d.batchClothingTo ?? null, batchShoeTo: d.batchShoeTo ?? null, batchTags: d.batchTags ?? [],
     label: d.label ? { ...d.label, clothingTo: d.label.clothingTo ?? null, shoeTo: d.label.shoeTo ?? null } : null,
   };
 }
