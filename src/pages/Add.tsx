@@ -287,11 +287,14 @@ function DraftCard({ d, n, kid }: { d: Draft; n: number; kid: Kid }) {
         </div>
       )}
       <SizeRange label={cat.footwear ? "Shoe size" : "Size"} shoes={cat.footwear} from={s.size} to={s.to} onChange={(manualSize, manualTo) => edit({ manualSize, manualTo })} />
-      <div className="flex items-center gap-3">
-        <PhotoButton camera className="btn btn-soft shrink-0 px-3 text-sm" disabled={labelBusy || !apiKey} onFiles={label}>
+      <p className={`text-xs font-semibold ${s.source === "label" ? "text-primary" : "text-dim"}`}>{sizeLabel(s.size, s.to)} · {from}</p>
+      <div className="grid grid-cols-2 gap-3">
+        <PhotoButton camera className="btn btn-soft px-2 text-sm" disabled={labelBusy || !apiKey} onFiles={label}>
           {labelBusy ? <LoaderCircle className="size-4 animate-spin" /> : <ScanText className="size-4" />} {labelBusy ? "Reading…" : "Photograph label"}
         </PhotoButton>
-        <p className={`min-w-0 text-xs font-semibold ${s.source === "label" ? "text-primary" : "text-dim"}`}>{sizeLabel(s.size, s.to)} · {from}</p>
+        <PhotoButton className="btn btn-line px-2 text-sm" disabled={labelBusy || !apiKey} onFiles={label}>
+          <Images className="size-4" /> Upload label
+        </PhotoButton>
       </div>
       <details>
         <summary className="min-h-11 content-center text-sm font-bold">
