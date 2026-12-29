@@ -51,7 +51,7 @@ export function App() {
         )}
         {app.status === "ready" && (
           page === "kid" ? <KidPage key={id} id={id} />
-          : page === "add" ? <Add key={query} kidParam={params.get("kid")} next={params.get("size") === "next"} />
+          : page === "add" ? <Add key={query} kidParam={params.get("kid")} start={params.get("size")} />
           : page === "settings" ? <Settings />
           : <Home />
         )}

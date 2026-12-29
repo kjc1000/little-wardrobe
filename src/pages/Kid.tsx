@@ -5,7 +5,7 @@ import { KidForm } from "../components/KidForm";
 import { Avatar, Chip, Confirm, Dialog, plural, toast, usePhoto } from "../components/ui";
 import {
   BUILT_IN, activeCategories, alsoNext, bandOf, categoryOf, gapsFor, houseName, isShoes, maybeSmall, moveUp, needsSizeCheck, nextSize, separateTag, sizeLabel, sizeOrder, sizeShort, subOf, subsOf,
-  type Item, type Kid, type Prefs,
+  type Gap, type Item, type Kid, type Prefs, type When,
 } from "../lib/domain";
 import { save, useData } from "../lib/store";
 
@@ -14,7 +14,8 @@ type Tab = "now" | "next" | "older" | "shoes" | "gaps";
 export function KidPage({ id }: { id: string }) {
   const { kids, items, prefs } = useData();
   const kid = kids.find((k) => k.id === id);
-  const [tab, setTab] = useState<Tab>(location.hash.endsWith("tab=gaps") ? "gaps" : location.hash.endsWith("tab=shoes") ? "shoes" : "now");
+  const [tab, setTab] = useState<Tab>(/tab=(next-)?gaps$/.test(location.hash) ? "gaps" : location.hash.endsWith("tab=shoes") ? "shoes" : "now");
+  const [when, setWhen] = useState<When>(location.hash.endsWith("tab=next-gaps") ? "next" : "now");
   const [house, setHouse] = useState<"all" | "home" | "other">("all");
   const [tags, setTags] = useState<string[]>([]);
   const [picked, setPicked] = useState<string[] | null>(null); // null when not having a clearout
@@ -26,7 +27,7 @@ export function KidPage({ id }: { id: string }) {
   if (!kid) return <p className="py-10 text-center text-dim">That child isn't here any more. <a className="underline" href="#/">See all kids</a></p>;
 
   const mine = items.filter((i) => i.kidId === kid.id && !i.gone);
-  const gaps = gapsFor(kid, items, prefs);
+  const gaps = { now: gapsFor(kid, items, prefs, "now"), next: gapsFor(kid, items, prefs, "next") };
   const allTags = [...new Set(mine.flatMap((i) => i.tags))].sort();
   const activeTags = tags.filter((t) => allTags.includes(t));
   const where = kid.hasOtherHouse ? house : "all";
@@ -50,7 +51,7 @@ export function KidPage({ id }: { id: string }) {
     ["next", "Next size", count("next")],
     ["older", "Older", count("older")],
     ["shoes", "Shoes", count("shoes")],
-    ["gaps", "Gaps", gaps.length],
+    ["gaps", "Gaps", gaps.now.length],
   ];
   return (
     <>
@@ -71,7 +72,7 @@ export function KidPage({ id }: { id: string }) {
         ))}
       </div>
 
-      {tab === "gaps" ? <Gaps kid={kid} gaps={gaps} onMove={setMoving} /> : (
+      {tab === "gaps" ? <Gaps kid={kid} gaps={gaps} when={when} onWhen={setWhen} onMove={setMoving} /> : (
         <>
           <div className="mt-3 flex flex-wrap gap-2">
             {kid.hasOtherHouse && ([["all", "All"], ["home", "With us"], ["other", houseName(kid)]] as const).map(([v, l]) => <Chip key={v} on={house === v} onClick={() => setHouse(v)}>{l}</Chip>)}
@@ -194,20 +195,31 @@ function Card({ item, kid, name, sub, check, shoes, picked, onTap }: { item: Ite
   );
 }
 
-function Gaps({ kid, gaps, onMove }: { kid: Kid; gaps: ReturnType<typeof gapsFor>; onMove: (k: "clothes" | "shoes") => void }) {
+function Gaps({ kid, gaps, when, onWhen, onMove }: { kid: Kid; gaps: Record<When, Gap[]>; when: When; onWhen: (w: When) => void; onMove: (k: "clothes" | "shoes") => void }) {
   const clothes = nextSize(kid.clothingSize), shoes = nextSize(kid.shoeSize);
   return (
     <div className="mt-4 space-y-3">
-      <p className="text-sm text-dim">What {kid.name} still needs in the next size up{clothes && ` (${sizeLabel(clothes)})`}. Clothes at both houses count, and so do things worn now that also fit the next size.</p>
-      {gaps.length === 0 && <p className="py-6 text-center font-semibold text-primary">No gaps. The next size is ready.</p>}
-      {gaps.map((g) => (
+      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-soft p-1" role="group" aria-label="Gaps for">
+        {(["now", "next"] as const).map((w) => (
+          <button key={w} aria-pressed={when === w} onClick={() => onWhen(w)} className={`min-h-12 rounded-xl text-sm font-bold ${when === w ? "bg-card shadow-sm" : "text-dim"}`}>
+            {w === "now" ? "Fits now" : "Next size"} · {gaps[w].length}
+          </button>
+        ))}
+      </div>
+      <p className="text-sm text-dim">
+        {when === "now"
+          ? `What ${kid.name} is short of today (${sizeLabel(kid.clothingSize)}). Clothes at both houses count. Anything marked "Too small?" doesn't.`
+          : `What ${kid.name} still needs in the next size up${clothes ? ` (${sizeLabel(clothes)})` : ""}. Clothes at both houses count, and so do things worn now that also fit the next size.`}
+      </p>
+      {gaps[when].length === 0 && <p className="py-6 text-center font-semibold text-primary">{when === "now" ? `No gaps. ${kid.name} has enough for now.` : "No gaps. The next size is ready."}</p>}
+      {gaps[when].map((g) => (
         <div key={g.cat.value + (g.sub?.value ?? "")} className="panel flex items-center gap-3 py-3">
           <div className="min-w-0 flex-1">
             <div className="flex justify-between gap-2 text-sm font-bold"><span>{g.sub ? `${g.cat.label}: ${g.sub.label}` : g.cat.label}</span><span>{g.have} of {g.target}</span></div>
             <progress className="bar mt-1" max={g.target} value={g.have} aria-label={`${(g.sub ?? g.cat).label}: ${g.have} of ${g.target}`} />
             <div className="text-xs text-dim">{sizeLabel(g.size!)}</div>
           </div>
-          <a className="btn-icon bg-soft" aria-label={`Add ${(g.sub ?? g.cat).label}`} href={`#/add?kid=${kid.id}&size=next`}><Plus className="size-5" /></a>
+          <a className="btn-icon bg-soft" aria-label={`Add ${(g.sub ?? g.cat).label}`} href={`#/add?kid=${kid.id}&size=${when}`}><Plus className="size-5" /></a>
         </div>
       ))}
       <div className="grid gap-2 pt-3">

@@ -11,7 +11,7 @@ import { shrink } from "../lib/images";
 import { choicesFor, choicesForAi, readDraftLabel, readDrafts, turnDraft } from "../lib/reader";
 import { data, patchDraft, save, useData } from "../lib/store";
 
-export function Add({ kidParam, next }: { kidParam: string | null; next: boolean }) {
+export function Add({ kidParam, start }: { kidParam: string | null; start: string | null }) {
   const { kids, queue } = useData();
   const [choice, setChoice] = useState(kidParam);
   // Unsaved items always belong to one child, so that child wins until they're saved or discarded.
@@ -29,7 +29,7 @@ export function Add({ kidParam, next }: { kidParam: string | null; next: boolean
           </button>
         ))}
       </div>
-      <Batch key={kid.id} kid={kid} startNext={next} drafts={busyKid ? queue!.drafts : []} />
+      <Batch key={kid.id} kid={kid} start={start} drafts={busyKid ? queue!.drafts : []} />
       {switchTo && busyKid && (
         <Confirm title="Switch child?" action="Discard and switch" danger onClose={() => setSwitchTo(null)}
           onYes={async () => { await save({ queue: null }); setChoice(switchTo.id); }}>
@@ -40,12 +40,12 @@ export function Add({ kidParam, next }: { kidParam: string | null; next: boolean
   );
 }
 
-function Batch({ kid, startNext, drafts }: { kid: Kid; startNext: boolean; drafts: Draft[] }) {
+function Batch({ kid, start, drafts }: { kid: Kid; start: string | null; drafts: Draft[] }) {
   const { prefs, items, apiKey } = useData();
   const last = drafts[drafts.length - 1];
   const up = { clothing: nextSize(kid.clothingSize) ?? kid.clothingSize, shoe: nextSize(kid.shoeSize) ?? kid.shoeSize, clothingTo: null, shoeTo: null };
   const now = { clothing: kid.clothingSize, shoe: kid.shoeSize, clothingTo: null, shoeTo: null };
-  const [size, setSize] = useState<{ clothing: string; clothingTo: string | null; shoe: string; shoeTo: string | null }>(() => (last && !startNext ? { clothing: last.batchClothing, clothingTo: last.batchClothingTo, shoe: last.batchShoe, shoeTo: last.batchShoeTo } : startNext ? up : now));
+  const [size, setSize] = useState<{ clothing: string; clothingTo: string | null; shoe: string; shoeTo: string | null }>(() => (last && start !== "now" && start !== "next" ? { clothing: last.batchClothing, clothingTo: last.batchClothingTo, shoe: last.batchShoe, shoeTo: last.batchShoeTo } : start === "next" ? up : now));
   const [house, setHouse] = useState<Location>(kid.hasOtherHouse && last ? last.location : "home");
   const [tags, setTags] = useState<string[]>(last?.batchTags ?? []);
   const [mode, setMode] = useState<"photos" | "tap" | "list">("photos");

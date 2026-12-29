@@ -37,7 +37,8 @@ export function Home() {
           const mine = items.filter((i) => i.kidId === k.id && !i.gone && !separateTag(i, prefs));
           const shoes = mine.filter((i) => isShoes(categoryOf(i.type, prefs)));
           const clothes = mine.filter((i) => !shoes.includes(i));
-          const gaps = gapsFor(k, items, prefs);
+          const gaps = gapsFor(k, items, prefs, "now");
+          const later = gapsFor(k, items, prefs, "next").length;
           const count = (b: string) => clothes.filter((i) => bandOf(k, i) === b).length;
           return (
             <section key={k.id} className="panel">
@@ -53,13 +54,14 @@ export function Home() {
                 <b>{count("now")}</b> wearing now · <b>{count("next")}</b> in the next size · <b>{shoes.length}</b> {shoes.length === 1 ? "pair" : "pairs"} of shoes
                 {k.hasOtherHouse && <> · <b>{mine.filter((i) => i.location === "other").length}</b> at {houseName(k)}</>}
               </p>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {gaps.length === 0 && <span className="text-sm font-semibold text-primary">No gaps in the next size</span>}
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <span className={`text-sm font-semibold ${gaps.length ? "" : "text-primary"}`}>{gaps.length ? "Short of now:" : "Nothing short right now"}</span>
                 {gaps.slice(0, 4).map((g) => (
                   <span key={g.cat.value + (g.sub?.value ?? "")} className="rounded-full bg-accent px-3 py-1 text-xs font-bold text-on-accent">{(g.sub ?? g.cat).label} {g.have}/{g.target}</span>
                 ))}
                 {gaps.length > 4 && <a href={`#/kid/${k.id}?tab=gaps`} className="px-2 py-1 text-xs font-bold underline">+{gaps.length - 4} more</a>}
               </div>
+              <a href={`#/kid/${k.id}?tab=next-gaps`} className="mt-1 inline-flex min-h-11 items-center text-sm text-dim underline">Next size: {later ? plural(later, "gap") : "no gaps"}</a>
               <a className="btn btn-soft mt-4 w-full" href={`#/add?kid=${k.id}`}><Plus className="size-4" /> Add clothes for {k.name}</a>
             </section>
           );

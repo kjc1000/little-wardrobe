@@ -208,7 +208,7 @@ function Categories() {
     }
   }
   return (
-    <Section title="Categories and default targets" intro="How many of each to aim for in the next size up, unless a child has their own number. 0 means it's never a gap. Sub-categories can have their own target, or be left blank.">
+    <Section title="Categories and default targets" intro="How many of each to aim for in each size, unless a child has their own number. 0 means it's never a gap. Sub-categories can have their own target, or be left blank.">
       {activeCategories(prefs).map((c) => (
         <div key={c.value} className="border-t pt-2">
         <div className="flex items-center gap-2">

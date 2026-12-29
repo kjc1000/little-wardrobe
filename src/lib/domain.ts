@@ -258,13 +258,17 @@ export function alsoNext(kid: Kid, item: Sized) {
 }
 
 export type Gap = { cat: Category; sub: Sub | null; have: number; target: number; size: string | null };
-export function gapsFor(kid: Kid, items: Item[], p: Prefs): Gap[] {
-  const next = items.filter((i) => i.kidId === kid.id && !i.gone && !separateTag(i, p) && (bandOf(kid, i) === "next" || alsoNext(kid, i)));
+export type When = "now" | "next";
+/** Things that are probably too small don't count towards what fits now. */
+export function gapsFor(kid: Kid, items: Item[], p: Prefs, when: When): Gap[] {
+  const fits = (i: Item) => (when === "now" ? bandOf(kid, i) === "now" && !maybeSmall(kid, i) : bandOf(kid, i) === "next" || alsoNext(kid, i));
+  const fitting = items.filter((i) => i.kidId === kid.id && !i.gone && !separateTag(i, p) && fits(i));
   return categoriesFor(kid, p)
     .filter((c) => c.value !== "other")
     .flatMap((c) => {
-      const mine = next.filter((i) => i.type === c.value);
-      const size = nextSize(c.footwear ? kid.shoeSize : kid.clothingSize);
+      const mine = fitting.filter((i) => i.type === c.value);
+      const current = c.footwear ? kid.shoeSize : kid.clothingSize;
+      const size = when === "now" ? current : nextSize(current);
       return [
         { cat: c, sub: null, have: mine.length, target: targetFor(kid, c, p), size },
         ...subsOf(c.value, p).map((s) => ({

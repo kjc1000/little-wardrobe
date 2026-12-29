@@ -60,7 +60,7 @@ describe("gaps", () => {
   it("counts next size only, with per-child targets, off categories and zero targets", () => {
     const k = kid({ targets: { tshirt: 2, socks: 0 }, offCategories: ["coat"] });
     const items = [item({ size: "4-5" }), item({ size: "3-4" }), item({ size: "4-5", gone: true })];
-    const gaps = gapsFor(k, items, EMPTY_PREFS);
+    const gaps = gapsFor(k, items, EMPTY_PREFS, "next");
     expect(gaps.find((g) => g.cat.value === "tshirt")).toMatchObject({ have: 1, target: 2, size: "4-5" });
     expect(gaps.some((g) => ["socks", "coat", "other", "dress"].includes(g.cat.value))).toBe(false);
     expect(gaps.find((g) => g.cat.value === "trainers")?.size).toBe("UK 9 inf");
@@ -95,7 +95,7 @@ describe("items covering several sizes", () => {
       expect([bandOf(k, top), alsoNext(k, top), maybeSmall(k, top)]).toEqual([band, also, small]);
     });
   it("counts towards the next size while being worn now", () => {
-    const have = (clothingSize: string) => gapsFor(kid({ clothingSize }), [top], EMPTY_PREFS).find((g) => g.cat.value === "tshirt")?.have;
+    const have = (clothingSize: string) => gapsFor(kid({ clothingSize }), [top], EMPTY_PREFS, "next").find((g) => g.cat.value === "tshirt")?.have;
     expect([have("7-8"), have("8-9"), have("9-10")]).toEqual([1, 1, 0]);
   });
   it("fits-like overrides the whole range", () => {
@@ -115,9 +115,24 @@ describe("items covering several sizes", () => {
   });
 });
 
+it("gaps now count only what fits today", () => {
+  const k = kid({ clothingSize: "8-9", shoeSize: "UK 1" });
+  const shirt = (o: Parameters<typeof item>[0]) => item({ type: "tshirt", ...o });
+  const items = [
+    shirt({ size: "8-9" }), shirt({ size: "8-9", sizeTo: "9-10" }), shirt({ size: "7-8", sizeTo: "8-9" }), shirt({ size: "9-10", fitsNow: true }),
+    shirt({ size: "7-8" }), shirt({ size: "9-10" }), shirt({ size: "8-9", tags: ["christmas"] }), shirt({ size: "8-9", gone: true }),
+  ];
+  const all = { ...k, targets: { tshirt: 20, trainers: 2 } };
+  const g = (w: "now" | "next", type: string) => gapsFor(all, items, EMPTY_PREFS, w).find((x) => x.cat.value === type);
+  expect(g("now", "tshirt")).toMatchObject({ have: 4, size: "8-9" });
+  expect(g("next", "tshirt")).toMatchObject({ have: 2, size: "9-10" });
+  expect(g("now", "trainers")).toMatchObject({ have: 0, size: "UK 1" });
+  expect(gapsFor({ ...all, targets: { tshirt: 4 } }, items, EMPTY_PREFS, "now").some((x) => x.cat.value === "tshirt")).toBe(false);
+});
+
 it("Christmas clothes never count towards gaps", () => {
   const i = item({ size: "4-5", tags: ["christmas"] });
-  const have = (p = EMPTY_PREFS) => gapsFor(kid(), [i], p).find((g) => g.cat.value === "tshirt")?.have;
+  const have = (p = EMPTY_PREFS) => gapsFor(kid(), [i], p, "next").find((g) => g.cat.value === "tshirt")?.have;
   expect(separateTag(i, EMPTY_PREFS)).toBe("christmas");
   expect(have()).toBe(0);
   expect(have({ ...EMPTY_PREFS, separateTags: [] })).toBe(1);
@@ -132,7 +147,7 @@ it("shoes sort by size, and socks aren't shoes", () => {
 it("sub-categories have optional targets of their own", () => {
   const k = kid({ targets: { "trousers/joggers": 3 } });
   const items = [item({ type: "trousers", sub: "joggers", size: "4-5" }), item({ type: "trousers", size: "4-5" })];
-  const g = gapsFor(k, items, EMPTY_PREFS).filter((x) => x.cat.value === "trousers").map((x) => [x.sub?.value ?? null, x.have, x.target]);
+  const g = gapsFor(k, items, EMPTY_PREFS, "next").filter((x) => x.cat.value === "trousers").map((x) => [x.sub?.value ?? null, x.have, x.target]);
   expect(g).toHaveLength(2);
   expect(g).toContainEqual([null, 2, 5]);
   expect(g).toContainEqual(["joggers", 1, 3]);
