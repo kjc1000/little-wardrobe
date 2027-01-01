@@ -3,13 +3,17 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-// The built app may only talk to itself and to Anthropic.
+// The address of the sharing server, such as https://example.pages.dev. Empty hides sharing.
+const SYNC_URL = process.env.SYNC_URL ?? "";
+
+// The built app may only talk to itself, to Anthropic and to the sharing server.
 const csp = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' blob: data:",
-  "connect-src 'self' https://api.anthropic.com", "object-src 'none'", "base-uri 'none'", "form-action 'none'",
+  `connect-src 'self' https://api.anthropic.com ${SYNC_URL}`.trim(), "object-src 'none'", "base-uri 'none'", "form-action 'none'",
 ].join("; ");
 
 export default defineConfig({
+  define: { __SYNC_URL__: JSON.stringify(SYNC_URL) },
   base: "./", // works at any GitHub Pages address
   plugins: [
     react(),

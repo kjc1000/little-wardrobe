@@ -7,7 +7,7 @@ import { EMPTY_PREFS } from "../src/lib/domain";
 import { item, kid } from "./fixtures";
 
 const jpg = (s: string) => new Blob([s], { type: "image/jpeg" });
-beforeEach(() => write({ replaceAll: true, queue: null, apiKey: "" }));
+beforeEach(async () => { await write({ replaceAll: true, queue: null, apiKey: "" }); });
 
 it("backs up and restores everything except the API key", async () => {
   const i = item({ photoId: "p1", description: "Blue top", size: "UK 8 inf", sizeTo: "UK 9 inf", type: "wellies", sub: "red" });

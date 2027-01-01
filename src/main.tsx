@@ -4,7 +4,9 @@ import "@fontsource-variable/nunito-sans";
 import "@fontsource-variable/bricolage-grotesque";
 import "./styles.css";
 import { App } from "./App";
-import { start } from "./lib/store";
+import { start, watchOtherTabs } from "./lib/store";
+import { startSync } from "./lib/sync";
 
-void start();
+watchOtherTabs();
+void start().then(startSync);
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);

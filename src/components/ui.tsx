@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { getPhoto } from "../lib/db";
+import { getPhoto, onPhoto } from "../lib/db";
 import { CLOTHING_SIZES, SHOES, TAGS, isKnownSize, isShoeSize, sizeLabel, upTo, type Kid } from "../lib/domain";
 
 export const newId = () => crypto.randomUUID();
@@ -175,11 +175,14 @@ export function usePhoto(id: string | null) {
     if (!id) return;
     let url = "";
     let live = true;
-    getPhoto(id).then((b) => {
-      if (b && live) setGot({ id, url: (url = URL.createObjectURL(b)) });
+    const load = () => getPhoto(id).then((b) => {
+      if (b && live && !url) setGot({ id, url: (url = URL.createObjectURL(b)) });
     }).catch(() => {});
+    void load();
+    const stop = onPhoto((x) => { if (x === id) void load(); });
     return () => {
       live = false;
+      stop();
       if (url) URL.revokeObjectURL(url);
     };
   }, [id]);

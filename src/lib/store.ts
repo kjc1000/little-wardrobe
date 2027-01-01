@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { clearUnusedPhotos, loadAll, write, type Change, type Data } from "./db";
+import { clearUnusedPhotos, loadAll, write, type Change, type Data, type Sync } from "./db";
 import type { Draft } from "./domain";
 
 type State = { status: "loading" } | { status: "error"; message: string } | ({ status: "ready" } & Data);
@@ -32,6 +32,8 @@ export function data(): Data {
   return state;
 }
 
+export const isReady = () => state.status === "ready";
+
 export const reload = () =>
   inOrder(async () => {
     try {
@@ -53,7 +55,7 @@ export async function start() {
   await inOrder(clearUnusedPhotos).catch(() => {});
 }
 
-function apply(d: Data, c: Change): Data {
+function apply(d: Data, c: Change): Omit<Data, "sync"> {
   const merge = <T extends { id: string }>(old: T[], put: T[] = [], gone: string[] = []) => {
     const m = new Map((c.replaceAll ? [] : old).map((x) => [x.id, x]));
     gone.forEach((id) => m.delete(id));
@@ -70,12 +72,37 @@ function apply(d: Data, c: Change): Data {
   };
 }
 
+/** What a change touches, as the keys used for sharing. */
+export function keysOf(d: Data, c: Change): string[] {
+  const kids = [...(c.replaceAll ? d.kids : []), ...(c.kids ?? [])].map((k) => k.id).concat(c.removeKids ?? []);
+  const items = [...(c.replaceAll ? d.items : []), ...(c.items ?? [])].map((i) => i.id).concat(c.removeItems ?? []);
+  return [...new Set([...kids.map((id) => `kid:${id}`), ...items.map((id) => `item:${id}`), ...(c.prefs ? ["prefs:all"] : [])])];
+}
+/** Always later than the version it replaces, even if this phone's clock is slow. */
+export const mark = (keys: string[], now = Date.now()) => (s: Sync | null): Sync | null =>
+  s && !s.ended
+    ? { ...s, stamps: { ...s.stamps, ...Object.fromEntries(keys.map((k) => [k, Math.max(now, (s.stamps[k] ?? 0) + 1)])) }, dirty: [...new Set([...s.dirty, ...keys])] }
+    : s;
+
+// The app can be open twice, for example in Chrome and from the home screen.
+const tabs = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("little-wardrobe");
+let onEdit = () => {};
+export const whenEdited = (fn: () => void) => { onEdit = fn; };
+export function watchOtherTabs() {
+  if (tabs) tabs.onmessage = () => void reload();
+}
+
 /** Saves to the phone, then updates the screen. Rejects if the phone couldn't store it. */
 export const save = (change: Change | ((d: Data) => Change)) =>
   inOrder(async () => {
     const c = typeof change === "function" ? change(data()) : change;
-    await write(c);
-    set({ status: "ready", ...apply(data(), c) });
+    const d = data();
+    const keys = c.remote || !d.sync || d.sync.ended ? [] : keysOf(d, c);
+    const full = keys.length ? { ...c, sync: mark(keys) } : c;
+    const sync = await write(full);
+    set({ status: "ready", ...apply(d, c), sync: full.sync ? sync : d.sync });
+    tabs?.postMessage(0);
+    if (keys.length) onEdit();
   });
 
 /** Edits one waiting item, using its latest version. Does nothing if it has been removed. */

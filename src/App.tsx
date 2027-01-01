@@ -7,6 +7,7 @@ import { Home } from "./pages/Home";
 import { KidPage } from "./pages/Kid";
 import { Add } from "./pages/Add";
 import { Settings } from "./pages/Settings";
+import { Join } from "./pages/Sharing";
 
 const useHash = () =>
   useSyncExternalStore((l) => { addEventListener("hashchange", l); return () => removeEventListener("hashchange", l); }, () => location.hash);
@@ -26,7 +27,7 @@ export function App() {
   const { needRefresh: [updateReady], updateServiceWorker } = useRegisterSW();
 
   useEffect(() => {
-    document.title = `${{ add: "Add clothes", settings: "Settings", kid: "Wardrobe" }[page] ?? "Kids"} — Little Wardrobe`;
+    document.title = `${{ add: "Add clothes", settings: "Settings", join: "Join", kid: "Wardrobe" }[page] ?? "Kids"} — Little Wardrobe`;
     scrollTo(0, 0);
   }, [page, id]);
 
@@ -53,6 +54,7 @@ export function App() {
           page === "kid" ? <KidPage key={id} id={id} />
           : page === "add" ? <Add key={query} kidParam={params.get("kid")} start={params.get("size")} />
           : page === "settings" ? <Settings />
+          : page === "join" ? <Join code={params.get("c")} />
           : <Home />
         )}
       </main>

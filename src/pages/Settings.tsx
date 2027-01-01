@@ -6,6 +6,7 @@ import { testKey } from "../lib/ai";
 import { makeBackup, readBackup, type Restore } from "../lib/backup";
 import { BUILT_IN, TAGS, activeCategories, categoriesFor, categoryOf, defaultTarget, sizeLabel, sizeShort, slugify, subKey, subTargetFor, subsOf, targetFor, type Category, type Item, type Kid } from "../lib/domain";
 import { data, save, useData } from "../lib/store";
+import { Sharing } from "./Sharing";
 
 const day = (t: number) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 function Section({ title, intro, children }: { title: string; intro?: ReactNode; children: ReactNode }) {
@@ -16,13 +17,13 @@ export function Settings() {
   return (
     <div className="space-y-4">
       <h1 className="text-3xl">Settings</h1>
-      <Backup /><ApiKey /><Kids /><PerChild /><Categories /><Separate /><GivenAway />
+      <Backup /><Sharing /><ApiKey /><Kids /><PerChild /><Categories /><Separate /><GivenAway />
     </div>
   );
 }
 
 function Backup() {
-  const { lastBackup, kids } = useData();
+  const { lastBackup, kids, sync } = useData();
   const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<Restore | null>(null);
   const [safe, setSafe] = useState<boolean | null>(null);
@@ -49,7 +50,7 @@ function Backup() {
     setBusy(false);
   }
   return (
-    <Section title="Backup" intro="Your wardrobe is only on this phone. Clearing Chrome's data, uninstalling the app or losing the phone would erase it. Save a backup, then copy it somewhere else, such as Google Drive.">
+    <Section title="Backup" intro={sync ? "The shared wardrobe isn't a backup: a mistake on one phone reaches the other. Save a backup, then copy it somewhere else, such as Google Drive." : "Your wardrobe is only on this phone. Clearing Chrome's data, uninstalling the app or losing the phone would erase it. Save a backup, then copy it somewhere else, such as Google Drive."}>
       <p className="text-sm font-semibold">{lastBackup ? `Last backup: ${day(lastBackup)}` : "No backup yet"}</p>
       <button className="btn btn-main w-full" disabled={busy || !kids.length} onClick={backUp}><Download className="size-4" /> {busy ? "Working…" : "Back up now"}</button>
       <label className={`btn btn-line w-full ${busy ? "opacity-50" : "cursor-pointer"} focus-within:outline-3 focus-within:outline-primary`}>
@@ -66,7 +67,7 @@ function Backup() {
           onYes={async () => { await save(found.change); toast("Backup restored"); }}>
           <p>From {day(found.savedAt)}: {plural(found.kids, "child", "children")}, {plural(found.items, "item")} and {plural(found.photos, "photo")}.</p>
           {found.missingPhotos > 0 && <p className="font-semibold text-danger">{plural(found.missingPhotos, "photo")} missing from the file.</p>}
-          {kids.length > 0 && <p>This replaces everything in the app now, including items you haven't saved yet. It can't be undone.</p>}
+          {kids.length > 0 && <p>This replaces everything in the app now, including items you haven't saved yet. It can't be undone.{sync && !sync.ended && " It also replaces the shared wardrobe on every phone."}</p>}
         </Confirm>
       )}
     </Section>
@@ -112,7 +113,7 @@ function ApiKey() {
 }
 
 function Kids() {
-  const { kids, items, queue } = useData();
+  const { kids, items, queue, sync } = useData();
   const [edit, setEdit] = useState<Kid | "new" | null>(null);
   const [remove, setRemove] = useState<Kid | null>(null);
   const [typed, setTyped] = useState("");
@@ -134,7 +135,7 @@ function Kids() {
             await save({ removeKids: [remove.id], removeItems: items.filter((i) => i.kidId === remove.id).map((i) => i.id), ...(queue?.kidId === remove.id ? { queue: null } : {}) });
             toast(`${remove.name} removed`);
           }}>
-          <p>This also deletes {plural(items.filter((i) => i.kidId === remove.id).length, "item")} and can't be undone.</p>
+          <p>This also deletes {plural(items.filter((i) => i.kidId === remove.id).length, "item")} and can't be undone.{sync && !sync.ended && " They'll go from the other phone too."}</p>
           <Field label={`Type ${remove.name} to confirm`}><input className="field text-ink" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} /></Field>
         </Confirm>
       )}

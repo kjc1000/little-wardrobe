@@ -35,7 +35,7 @@ const list = (v: unknown): Raw[] => {
 const targets = (v: unknown) =>
   Object.fromEntries(Object.entries((v ?? {}) as Raw).filter((e): e is [string, number] => typeof e[1] === "number" && e[1] >= 0));
 
-function kid(r: Raw): Kid {
+export function kid(r: Raw): Kid {
   if (!isKnownSize(r.clothingSize) || !isKnownSize(r.shoeSize) || isShoeSize(r.clothingSize) || !isShoeSize(r.shoeSize)) throw bad();
   return {
     id: need(r.id), name: need(r.name), color: COLORS.includes(text(r.color)) ? text(r.color) : "coral",
@@ -44,7 +44,7 @@ function kid(r: Raw): Kid {
     offCategories: strings(r.offCategories), targets: targets(r.targets), createdAt: time(r.createdAt),
   };
 }
-function item(r: Raw): Item {
+export function item(r: Raw): Item {
   if (!isKnownSize(r.size)) throw bad();
   return currentItem({
     id: need(r.id), kidId: need(r.kidId), type: need(r.type), sub: text(r.sub) || null, description: text(r.description),
@@ -59,6 +59,16 @@ function subs(v: unknown): Record<string, Sub[]> {
   if (v === undefined) return DEFAULT_SUBS; // a version 1 backup
   if (!v || typeof v !== "object") throw bad();
   return Object.fromEntries(Object.entries(v).map(([k, l]) => [k, list(l).map((s) => ({ value: need(s.value), label: need(s.label) }))]));
+}
+
+export function prefs(p: Raw): Prefs {
+  return {
+    custom: list(p.custom ?? []).map((c) => ({ value: need(c.value), label: need(c.label), footwear: c.footwear === true })),
+    hidden: strings(p.hidden),
+    targets: targets(p.targets),
+    subs: subs(p.subs),
+    separateTags: p.separateTags === undefined ? EMPTY_PREFS.separateTags : strings(p.separateTags),
+  };
 }
 
 /** Reads and checks the whole file before anything on the phone is touched. */
@@ -90,17 +100,9 @@ export async function readBackup(file: Blob): Promise<Restore> {
     photos.push({ id: i.photoId, blob: new Blob([bytes as BlobPart], { type: "image/jpeg" }) });
     return i;
   });
-  const p = (raw.prefs ?? {}) as Raw;
-  const prefs: Prefs = {
-    custom: list(p.custom ?? []).map((c) => ({ value: need(c.value), label: need(c.label), footwear: c.footwear === true })),
-    hidden: strings(p.hidden),
-    targets: targets(p.targets),
-    subs: subs(p.subs),
-    separateTags: p.separateTags === undefined ? EMPTY_PREFS.separateTags : strings(p.separateTags),
-  };
   const savedAt = time(raw.savedAt);
   return {
     savedAt, kids: kids.length, items: items.length, photos: photos.length, missingPhotos,
-    change: { replaceAll: true, kids, items, photos, prefs, lastBackup: savedAt },
+    change: { replaceAll: true, kids, items, photos, prefs: prefs((raw.prefs ?? {}) as Raw), lastBackup: savedAt },
   };
 }
