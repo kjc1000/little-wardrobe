@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check as Tick, Pencil, Plus, Shirt } from "lucide-react";
 import { ItemEdit } from "../components/ItemEdit";
 import { KidForm } from "../components/KidForm";
-import { Avatar, Chip, Confirm, Dialog, plural, toast, usePhoto } from "../components/ui";
+import { Avatar, Chip, Confirm, Dialog, attempt, plural, toast, usePhoto } from "../components/ui";
 import {
   BUILT_IN, activeCategories, alsoNext, bandOf, categoryOf, gapsFor, houseName, isShoes, maybeSmall, moveUp, needsSizeCheck, nextSize, separateTag, sizeLabel, sizeOrder, sizeShort, subOf, subsOf,
   type Gap, type Item, type Kid, type Prefs, type When,
@@ -18,7 +18,7 @@ export function KidPage({ id }: { id: string }) {
   const [when, setWhen] = useState<When>(location.hash.endsWith("tab=next-gaps") ? "next" : "now");
   const [house, setHouse] = useState<"all" | "home" | "other">("all");
   const [tags, setTags] = useState<string[]>([]);
-  const [picked, setPicked] = useState<string[] | null>(null); // null when not having a clearout
+  const [picked, setPicked] = useState<string[] | null>(null); // null when not selecting
   const [editing, setEditing] = useState<Item | null>(null);
   const [editKid, setEditKid] = useState(false);
   const [moving, setMoving] = useState<"clothes" | "shoes" | null>(null);
@@ -37,14 +37,17 @@ export function KidPage({ id }: { id: string }) {
     tabOf(i) === tab && (where === "all" || i.location === where) && (!activeTags.length || activeTags.some((t) => i.tags.includes(t))));
   const others = kids.filter((k) => k.id !== kid.id);
   const chosen = mine.filter((i) => picked?.includes(i.id));
-  const endClearout = () => { setPicked(null); setPassing(null); };
+  const stopSelecting = () => { setPicked(null); setPassing(null); };
 
   async function change(next: Item[], message: string) {
     const before = chosen;
     await save({ items: next });
     toast(message, { undo: () => save({ items: before }) });
-    endClearout();
+    stopSelecting();
   }
+  const away = (to: Item["location"]) => chosen.filter((i) => i.location !== to);
+  const moveHouse = (to: Item["location"]) =>
+    attempt(() => change(away(to).map((i) => ({ ...i, location: to })), `${plural(away(to).length, "item")} moved to ${to === "home" ? "us" : houseName(kid)}`));
 
   const tabs: [Tab, string, number][] = [
     ["now", "Now", count("now")],
@@ -84,7 +87,7 @@ export function KidPage({ id }: { id: string }) {
           )}
           <div className="mt-3 flex gap-2">
             <a className="btn btn-main flex-1" href={`#/add?kid=${kid.id}${tab === "next" ? "&size=next" : ""}`}><Plus className="size-4" /> {tab === "shoes" ? "Add shoes" : "Add clothes"}</a>
-            {mine.length > 0 && <button className="btn btn-line flex-1" onClick={() => setPicked(picked ? null : [])}>{picked ? "Stop clearout" : "Have a clearout"}</button>}
+            {mine.length > 0 && <button className="btn btn-line flex-1" onClick={() => setPicked(picked ? null : [])}>{picked ? "Stop selecting" : "Select items"}</button>}
           </div>
           {shown.length === 0 && <p className="py-10 text-center text-dim">{mine.some((i) => tabOf(i) === tab) ? "Nothing matches those filters." : "Nothing here yet."}</p>}
           <Groups items={shown} prefs={prefs} kid={kid} picked={picked}
@@ -94,10 +97,19 @@ export function KidPage({ id }: { id: string }) {
 
       {picked && tab !== "gaps" && (
         <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 mt-4 rounded-2xl border bg-card p-3 shadow-lg">
-          <p className="mb-2 text-center text-sm font-bold">{picked.length ? `${plural(chosen.length, "item")} selected` : "Tap the things to clear out"}</p>
-          <div className="flex gap-2">
-            <button className="btn btn-main flex-1" disabled={!chosen.length} onClick={() => setPassing("gone")}>Give away</button>
-            {others.length > 0 && <button className="btn btn-soft flex-1" disabled={!chosen.length} onClick={() => setPassing("choose")}>Keep for…</button>}
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <p role="status" className="text-sm font-bold">{chosen.length ? `${plural(chosen.length, "item")} selected` : "Tap the things to move"}</p>
+            {shown.some((i) => !picked.includes(i.id))
+              ? <button className="btn px-2 text-sm underline" onClick={() => setPicked([...new Set([...picked, ...shown.map((i) => i.id)])])}>Select all shown</button>
+              : chosen.length > 0 && <button className="btn px-2 text-sm underline" onClick={() => setPicked([])}>Select none</button>}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {kid.hasOtherHouse && <>
+              <button className="btn btn-main px-2 text-sm" disabled={!away("other").length} onClick={() => moveHouse("other")}><span className="truncate">Move to {houseName(kid)}</span></button>
+              <button className="btn btn-main px-2 text-sm" disabled={!away("home").length} onClick={() => moveHouse("home")}>Move to us</button>
+            </>}
+            {others.length > 0 && <button className="btn btn-soft px-2 text-sm" disabled={!chosen.length} onClick={() => setPassing("choose")}>To another child</button>}
+            <button className={`btn btn-soft px-2 text-sm ${others.length ? "" : "col-span-2"}`} disabled={!chosen.length} onClick={() => setPassing("gone")}>Give away</button>
           </div>
         </div>
       )}
@@ -112,12 +124,12 @@ export function KidPage({ id }: { id: string }) {
         </Confirm>
       )}
       {passing === "choose" && (
-        <Dialog title="Keep for who?" onClose={() => setPassing(null)}>
+        <Dialog title="Move to which child?" onClose={() => setPassing(null)}>
           <div className="grid gap-2">{others.map((k) => <button key={k.id} className="btn btn-line justify-start" onClick={() => setPassing(k)}><Avatar kid={k} /> {k.name}</button>)}</div>
         </Dialog>
       )}
       {passing !== null && typeof passing === "object" && (
-        <Confirm title={`Keep for ${passing.name}?`} action="Move" onClose={() => setPassing(null)}
+        <Confirm title={`Move to ${passing.name}?`} action="Move" onClose={() => setPassing(null)}
           onYes={() => change(chosen.map((i) => ({ ...i, kidId: passing.id, location: "home", fitsNow: false })), `${plural(chosen.length, "item")} moved to ${passing.name}`)}>
           <p>{plural(chosen.length, "item")} will move from {kid.name}'s wardrobe to {passing.name}'s.</p>
         </Confirm>
@@ -241,7 +253,7 @@ function MoveUp({ kid, items, kind, onClose }: { kid: Kid; items: Item[]; kind: 
         await save({ kids: [r.kid], items: r.items });
         toast(`${kid.name} is now in ${to}`, { undo: () => save(before) });
       }}>
-      <p>The next size becomes what {kid.name} wears now. Smaller {kind} stay in the wardrobe, marked "Too small?", until you have a clearout.</p>
+      <p>The next size becomes what {kid.name} wears now. Smaller {kind} stay in the wardrobe, marked "Too small?", until you give them away or move them.</p>
     </Confirm>
   );
 }

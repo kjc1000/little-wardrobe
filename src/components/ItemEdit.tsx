@@ -56,7 +56,7 @@ export function ItemEdit({ item, kid, onClose }: { item: Item; kid: Kid; onClose
           toast("Item deleted", { undo: () => save({ items: [item] }) });
           onClose();
         }}>
-        <p>It will be removed from {kid.name}'s wardrobe. If you're passing it on, use Have a clearout instead, which keeps a record.</p>
+        <p>It will be removed from {kid.name}'s wardrobe. If you're passing it on, use Select items instead, which keeps a record.</p>
       </Confirm>
     );
   return (
